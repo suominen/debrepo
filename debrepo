@@ -1,0 +1,178 @@
+#!/bin/sh
+#
+# Generate a new signing key
+#
+# 20220512  Kimmo Suominen
+#
+
+set -eu
+
+PATH=/usr/pkg/bin:/bin:/usr/bin
+export PATH
+
+PROG="${0##*/}"
+
+die()
+{
+    echo "${PROG}: ${@}" 1>&2
+    exit 1
+}
+
+edit_key()
+{
+    gpg --edit-key "${NAME}"
+}
+
+generate_key()
+{
+    gpg --batch --generate-key <<-EOF
+	%echo Generating a new GPG key
+	Key-Type: RSA
+	Key-Length: 4096
+	Name-Real: ${NAME}
+	Name-Email: security+packaging+${YEAR}@tcsh.org
+	Expire-Date: 0
+	%no-protection
+	%commit
+	EOF
+}
+
+generate_release()
+{
+    release_head
+    for hash in md5 sha1 sha256
+    do
+	case "${hash}" in
+	md5)	echo 'MD5Sum:';;
+	sha1)	echo 'SHA1:';;
+	sha256)	echo 'SHA256:';;
+	esac
+	find "${1}" -type f -print \
+	| hash_files "${hash}" "${1}"
+    done
+}
+
+hash_files()
+{
+    local file hash size
+    while read file
+    do
+	case "${file}" in
+	*/Release)
+	    ;;
+	*)
+	    hash="$("${1}"sum "${file}" | cut -d' ' -f1)"
+	    size="$(stat -c '%s' "${file}")"
+	    path="$(echo "${file}" | sed -e "s,${2}/,,")"
+	    printf ' %s %s %s\n' "${hash}" "${size}" "${path}"
+	    ;;
+	esac
+    done
+}
+
+release_head()
+{
+    cat <<-EOF
+	Origin: TCSH Repository
+	Label: tcsh
+	Suite: bullseye
+	Codename: bullseye
+	Version: 1.0
+	Architectures: amd64 arm64
+	Components: main
+	Description: TCSH binary packages
+	Date: $(date -Ru)
+	EOF
+}
+
+umask 077
+
+YEAR="$(date +%Y)"
+NAME="TCSH Signing Key ${YEAR}"
+
+GNUPGHOME="${HOME}/.tcsh-gnupg/signing-${YEAR}"
+export GNUPGHOME
+
+GPG_TTY="$(tty)"
+export GPG_TTY
+
+gpgconf --kill gpg-agent
+trap "gpgconf --kill gpg-agent" 0 1 2 15
+
+ROOT="${HOME}/work/repos/tcsh"
+REPO="${ROOT}/debian"
+
+REMOTE_HOST=pyry.gw.fi
+REMOTE_ROOT=.www/sites/deb.tcsh.org/repo
+
+case "${1:-error}" in
+dist)
+    if [ ! -d "${ROOT}" ]
+    then
+	die "${ROOT} does not exist!"
+    fi
+    rsync -PaHvSs --delete "${ROOT}/" "${REMOTE_HOST}:${REMOTE_ROOT}/"
+    ;;
+edit-key)
+    edit_key
+    ;;
+error)
+    die 'Missing command!'
+    ;;
+export-private-key)
+    gpg --armor --export-secret-keys "${NAME}"
+    ;;
+export-public-key)
+    gpg --armor --export "${NAME}"
+    ;;
+export-public-key-bin)
+    gpg --export "${NAME}"
+    ;;
+generate-key)
+    if [ -d "${GNUPGHOME}" ]
+    then
+	die "${GNUPGHOME} already exists!"
+    fi
+    mkdir -p "${GNUPGHOME}"
+    generate_key
+    ;;
+list-keys)
+    gpg --batch --list-keys
+    ;;
+generate-release)
+    umask 022
+    dir=pool/main
+    [ -d "${REPO}/${dir}" ] || mkdir -p "${REPO}/${dir}"
+    for dist in bullseye
+    do
+	distroot="dists/${dist}"
+	binprefix="${distroot}/main/binary"
+	for arch in amd64 arm64
+	do
+	    dir="${binprefix}-${arch}"
+	    [ -d "${REPO}/${dir}" ] || mkdir -p "${REPO}/${dir}"
+	    (
+		cd "${REPO}"
+		dpkg-scanpackages --arch "${arch}" pool/ \
+		    > "${dir}/.Packages.new"
+		rm -f "${dir}/Packages"*
+		mv "${dir}/.Packages.new" "${dir}/Packages"
+		xz --keep "${dir}/Packages"
+	    )
+	done
+	dir="${REPO}/${distroot}"
+	generate_release "${REPO}/${distroot}" \
+	    > "${dir}/.Release.new"
+	rm -f "${dir}/Release"* "${dir}/InRelease"
+	mv "${dir}/.Release.new" "${dir}/Release"
+	gpg --default-key "${NAME}" -abs \
+	    < "${dir}/Release" \
+	    > "${dir}/Release.gpg"
+	gpg --default-key "${NAME}" -abs --clearsign \
+	    < "${dir}/Release" \
+	    > "${dir}/InRelease"
+    done
+    ;;
+esac
+
+gpgconf --kill gpg-agent
