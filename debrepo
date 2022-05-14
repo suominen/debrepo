@@ -18,11 +18,6 @@ die()
     exit 1
 }
 
-edit_key()
-{
-    gpg --edit-key "${NAME}"
-}
-
 generate_key()
 {
     gpg --batch --generate-key <<-EOF
@@ -37,55 +32,185 @@ generate_key()
 	EOF
 }
 
-generate_release()
+list_archs()
 {
-    release_head
-    for hash in md5 sha1 sha256
+    echo amd64 arm64
+}
+
+list_files()
+{
+    local comp root
+
+    root="${1}"
+    comp="${2}"
+
+    find "${root}/${comp}" -type f -print \
+    | sed -e "s,^${root}/,,"
+}
+
+list_suites()
+{
+    local os
+
+    os="${1}"
+
+    case "${os}" in
+    debian) echo bullseye buster stretch;;
+    ubuntu) echo jammy impish focal bionic;;
+    esac
+}
+
+output_file_hashes()
+{
+    local algo file hash root size
+
+    algo="${1}"
+    root="${2}"
+
+    while read file
     do
-	case "${hash}" in
+	hash="$("${algo}"sum "${root}/${file}" | cut -d' ' -f1)"
+	size="$(stat -c '%s' "${root}/${file}")"
+	printf ' %s %s %s\n' "${hash}" "${size}" "${file}"
+    done
+}
+
+output_release_files()
+{
+    local algo comp files root
+
+    root="${1}"
+    comp="${2}"
+
+    files="$(list_files "${root}" "${comp}")"
+
+    for algo in md5 sha1 sha256 sha512
+    do
+	case "${algo}" in
 	md5)	echo 'MD5Sum:';;
 	sha1)	echo 'SHA1:';;
 	sha256)	echo 'SHA256:';;
+	sha512)	echo 'SHA512:';;
 	esac
-	find "${1}" -type f -print \
-	| hash_files "${hash}" "${1}"
+	echo "${files}" \
+	| output_file_hashes "${algo}" "${root}"
     done
 }
 
-hash_files()
+output_release_head()
 {
-    local file hash size
-    while read file
-    do
-	case "${file}" in
-	*/Release)
-	    ;;
-	*)
-	    hash="$("${1}"sum "${file}" | cut -d' ' -f1)"
-	    size="$(stat -c '%s' "${file}")"
-	    path="$(echo "${file}" | sed -e "s,${2}/,,")"
-	    printf ' %s %s %s\n' "${hash}" "${size}" "${path}"
-	    ;;
-	esac
-    done
-}
+    local os suite
 
-release_head()
-{
+    os="${1}"
+    suite="${2}"
+
     cat <<-EOF
 	Origin: TCSH Repository
 	Label: tcsh
-	Suite: bullseye
-	Codename: bullseye
+	Suite: ${suite}
+	Codename: ${suite}
 	Version: 1.0
-	Architectures: amd64 arm64
+	Architectures: $(list_archs "${os}")
 	Components: main
 	Description: TCSH binary packages
-	Date: $(date -Ru)
+	Date: ${DATE}
 	EOF
 }
 
+rebuild_repo()
+{
+    local arch bin comp dist os pool suite
+
+    os="${1}"
+    suite="${2}"
+
+    comp="main"
+    dist="dists/${suite}"
+    pool="pool/${suite}/${comp}"
+
+    if [ -d "${pool}" ]
+    then
+	for arch in $(list_archs "${os}" "${suite}")
+	do
+	    bin="${dist}/${comp}/binary-${arch}"
+	    mkdir -p "${bin}"
+	    dpkg-scanpackages --arch "${arch}" "${pool}" \
+		> "${bin}/.Packages.new"
+	    if cmp -s "${bin}/.Packages.new" "${bin}/Packages"
+	    then
+		rm -f "${bin}/.Packages.new"
+	    else
+		rm -f "${bin}/Packages"*
+		mv "${bin}/.Packages.new" "${bin}/Packages"
+		xz --keep "${bin}/Packages"
+	    fi
+	done
+
+	{
+	    output_release_head "${os}" "${suite}"
+	    output_release_files "${dist}" "${comp}"
+	} > "${dist}/.Release.new"
+	grep -v '^Date: ' "${dist}/.Release.new" \
+	    > "${dist}/.Release.new.tmp"
+	grep -v '^Date: ' "${dist}/Release" \
+	    > "${dist}/.Release.old.tmp"
+	if cmp -s "${dist}/.Release.new.tmp" "${dist}/.Release.old.tmp"
+	then
+	    rm -f "${dist}/.Release."*
+	else
+	    rm -f "${dist}/Release"* "${dist}/InRelease"
+	    mv "${dist}/.Release.new" "${dist}/Release"
+	    rm -f "${dist}/.Release."*
+	    gpg --default-key "${NAME}" -abs \
+		< "${dist}/Release" \
+		> "${dist}/Release.gpg"
+	    gpg --default-key "${NAME}" -abs --clearsign \
+		< "${dist}/Release" \
+		> "${dist}/InRelease"
+	fi
+    fi
+}
+
+release()
+{
+    local os root suite
+
+    root="${1}"
+
+    umask 022
+    for os in debian ubuntu
+    do
+	for suite in $(list_suites "${os}")
+	do
+	    [ -d "${root}/${os}" ] || continue
+	    ( cd "${root}/${os}" && rebuild_repo "${os}" "${suite}" )
+	done
+    done
+}
+
+usage()
+{
+    cat <<EOF
+Usage:	${PROG} command
+
+Commands:
+- dist			Sync local repo to web server
+- edit-key		Edit GPG key (e.g. to change pass phrase)
+- export-private-key	Output secret GPG key in ASCII armor
+- export-public-key	Output public GPG key in ASCII armor
+- export-public-key-bin	Output public GPG key in GPG format
+- generate-key		Generate a new GPG key
+- help			Show this usage
+- list-keys		List GPG keys
+- release		Rebuild the repository metadata
+- usage			Show this usage
+EOF
+# 345678901234567890123456789012345678901234567890123456789012345678901234567890
+}
+
 umask 077
+
+DATE="$(date -Ru)"
 
 YEAR="$(date +%Y)"
 NAME="TCSH Signing Key ${YEAR}"
@@ -100,12 +225,11 @@ gpgconf --kill gpg-agent
 trap "gpgconf --kill gpg-agent" 0 1 2 15
 
 ROOT="${HOME}/work/repos/tcsh"
-REPO="${ROOT}/debian"
 
 REMOTE_HOST=pyry.gw.fi
 REMOTE_ROOT=.www/sites/deb.tcsh.org/repo
 
-case "${1:-error}" in
+case "${1:-usage}" in
 dist)
     if [ ! -d "${ROOT}" ]
     then
@@ -114,10 +238,7 @@ dist)
     rsync -PaHvSs --delete "${ROOT}/" "${REMOTE_HOST}:${REMOTE_ROOT}/"
     ;;
 edit-key)
-    edit_key
-    ;;
-error)
-    die 'Missing command!'
+    gpg --edit-key "${NAME}"
     ;;
 export-private-key)
     gpg --armor --export-secret-keys "${NAME}"
@@ -136,43 +257,19 @@ generate-key)
     mkdir -p "${GNUPGHOME}"
     generate_key
     ;;
+help)
+    usage
+    ;;
 list-keys)
     gpg --batch --list-keys
     ;;
-generate-release)
-    umask 022
-    dir=pool/main
-    [ -d "${REPO}/${dir}" ] || mkdir -p "${REPO}/${dir}"
-    for dist in bullseye
-    do
-	distroot="dists/${dist}"
-	binprefix="${distroot}/main/binary"
-	for arch in amd64 arm64
-	do
-	    dir="${binprefix}-${arch}"
-	    [ -d "${REPO}/${dir}" ] || mkdir -p "${REPO}/${dir}"
-	    (
-		cd "${REPO}"
-		dpkg-scanpackages --arch "${arch}" pool/ \
-		    > "${dir}/.Packages.new"
-		rm -f "${dir}/Packages"*
-		mv "${dir}/.Packages.new" "${dir}/Packages"
-		xz --keep "${dir}/Packages"
-	    )
-	done
-	dir="${REPO}/${distroot}"
-	generate_release "${REPO}/${distroot}" \
-	    > "${dir}/.Release.new"
-	rm -f "${dir}/Release"* "${dir}/InRelease"
-	mv "${dir}/.Release.new" "${dir}/Release"
-	gpg --default-key "${NAME}" -abs \
-	    < "${dir}/Release" \
-	    > "${dir}/Release.gpg"
-	gpg --default-key "${NAME}" -abs --clearsign \
-	    < "${dir}/Release" \
-	    > "${dir}/InRelease"
-    done
+release)
+    release "${ROOT}"
+    ;;
+usage)
+    usage
+    ;;
+*)
+    die "Unknown command: ${1}"
     ;;
 esac
-
-gpgconf --kill gpg-agent
