@@ -1,16 +1,41 @@
 #!/bin/sh
 #
-# Generate a new signing key
+# Copyright (c) 2022 Kimmo Suominen
+# All rights reserved.
 #
-# 20220512  Kimmo Suominen
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions
+# are met:
+#
+# 1. Redistributions of source code must retain the above copyright
+#    notice, this list of conditions and the following disclaimer.
+#
+# 2. Redistributions in binary form must reproduce the above copyright
+#    notice, this list of conditions and the following disclaimer
+#    in the documentation and/or other materials provided with the
+#    distribution.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+# "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+# LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+# A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+# HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+# SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+# LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+# DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+# THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+# (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+# OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
 set -eu
+umask 077
 
 PATH=/usr/pkg/bin:/bin:/usr/bin
 export PATH
 
 PROG="${0##*/}"
+CONFFILE="${HOME}/.config/${PROG}/config"
 
 die()
 {
@@ -37,18 +62,7 @@ list_archs()
     echo amd64 arm64
 }
 
-list_files()
-{
-    local comp root
-
-    root="${1}"
-    comp="${2}"
-
-    find "${root}/${comp}" -type f -print \
-    | sed -e "s,^${root}/,,"
-}
-
-list_suites()
+list_codenames()
 {
     local os
 
@@ -58,6 +72,17 @@ list_suites()
     debian) echo bullseye buster stretch;;
     ubuntu) echo jammy impish focal bionic;;
     esac
+}
+
+list_files()
+{
+    local comp root
+
+    root="${1}"
+    comp="${2}"
+
+    find "${root}/${comp}" -type f -print \
+    | sed -e "s,^${root}/,,"
 }
 
 output_file_hashes()
@@ -99,16 +124,16 @@ output_release_files()
 
 output_release_head()
 {
-    local os suite
+    local codename os
 
     os="${1}"
-    suite="${2}"
+    codename="${2}"
 
     cat <<-EOF
-	Origin: TCSH Repository
+	Origin: Tcsh
 	Label: tcsh
-	Suite: ${suite}
-	Codename: ${suite}
+	Suite: tcsh-stable
+	Codename: ${codename}
 	Version: 1.0
 	Architectures: $(list_archs "${os}")
 	Components: main
@@ -119,18 +144,18 @@ output_release_head()
 
 rebuild_repo()
 {
-    local arch bin comp dist os pool suite
+    local arch bin codename comp dist os pool
 
     os="${1}"
-    suite="${2}"
+    codename="${2}"
 
     comp="main"
-    dist="dists/${suite}"
-    pool="pool/${suite}/${comp}"
+    dist="dists/${codename}"
+    pool="pool/${codename}/${comp}"
 
     if [ -d "${pool}" ]
     then
-	for arch in $(list_archs "${os}" "${suite}")
+	for arch in $(list_archs "${os}" "${codename}")
 	do
 	    bin="${dist}/${comp}/binary-${arch}"
 	    mkdir -p "${bin}"
@@ -147,7 +172,7 @@ rebuild_repo()
 	done
 
 	{
-	    output_release_head "${os}" "${suite}"
+	    output_release_head "${os}" "${codename}"
 	    output_release_files "${dist}" "${comp}"
 	} > "${dist}/.Release.new"
 	grep -v '^Date: ' "${dist}/.Release.new" \
@@ -173,17 +198,17 @@ rebuild_repo()
 
 release()
 {
-    local os root suite
+    local codename os root
 
     root="${1}"
 
     umask 022
     for os in debian ubuntu
     do
-	for suite in $(list_suites "${os}")
+	for codename in $(list_codenames "${os}")
 	do
 	    [ -d "${root}/${os}" ] || continue
-	    ( cd "${root}/${os}" && rebuild_repo "${os}" "${suite}" )
+	    ( cd "${root}/${os}" && rebuild_repo "${os}" "${codename}" )
 	done
     done
 }
@@ -204,11 +229,34 @@ Commands:
 - list-keys		List GPG keys
 - release		Rebuild the repository metadata
 - usage			Show this usage
+
+Default values can be set and changed in the configuration file.
+Using configuration file: ${CONFFILE} (${CONFSTATUS}).
 EOF
 # 345678901234567890123456789012345678901234567890123456789012345678901234567890
 }
 
-umask 077
+if [ -f "${CONFFILE}" ]
+then
+    if [ -r "${CONFFILE}" ]
+    then
+	. "${CONFFILE}"
+	CONFSTATUS="found, readable"
+    else
+	CONFSTATUS="found, unreadable"
+    fi
+else
+    CONFSTATUS="not found"
+fi
+
+while getopts h opt
+do
+    case "${opt}" in
+    h) usage; exit 0;;
+    *) usage 1>&2; exit 1;;
+    esac
+done
+shift $((${OPTIND} - 1))
 
 DATE="$(date -Ru)"
 
