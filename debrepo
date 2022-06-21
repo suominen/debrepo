@@ -49,8 +49,8 @@ generate_key()
 	%echo Generating a new GPG key
 	Key-Type: RSA
 	Key-Length: 4096
-	Name-Real: ${NAME}
-	Name-Email: security+packaging+${YEAR}@tcsh.org
+	Name-Real: ${KEY_NAME}
+	Name-Email: ${KEY_EMAIL}
 	Expire-Date: 0
 	%no-protection
 	%commit
@@ -109,7 +109,7 @@ output_release_files()
 
     files="$(list_files "${root}" "${comp}")"
 
-    for algo in md5 sha1 sha256 sha512
+    for algo in md5 sha1 sha256 # sha512
     do
 	case "${algo}" in
 	md5)	echo 'MD5Sum:';;
@@ -129,16 +129,17 @@ output_release_head()
     os="${1}"
     codename="${2}"
 
-    cat <<-EOF
-	Origin: Tcsh
-	Label: tcsh
-	Suite: tcsh-stable
+    sed -e '/^ *$/d' <<-EOF
+	Origin: ${REPO_ORIGIN}
+	${REPO_LABEL:+Label: ${REPO_LABEL}}
+	Suite: ${REPO_SUITE}
 	Codename: ${codename}
-	Version: 1.0
-	Architectures: $(list_archs "${os}")
 	Components: main
-	Description: TCSH binary packages
+	Architectures: $(list_archs "${os}")
+	${REPO_NOT_AUTOMATIC:+NotAutomatic: ${REPO_NOT_AUTOMATIC}}
+	${REPO_BUT_AUTOMATIC:+ButAutomaticUpgrades: ${REPO_BUT_AUTOMATIC}}
 	Date: ${DATE}
+	${REPO_DESCRIPTION:+Description: ${REPO_DESCRIPTION}}
 	EOF
 }
 
@@ -186,10 +187,10 @@ rebuild_repo()
 	    rm -f "${dist}/Release"* "${dist}/InRelease"
 	    mv "${dist}/.Release.new" "${dist}/Release"
 	    rm -f "${dist}/.Release."*
-	    gpg --default-key "${NAME}" -abs \
+	    gpg --default-key "${KEY_NAME}" -abs \
 		< "${dist}/Release" \
 		> "${dist}/Release.gpg"
-	    gpg --default-key "${NAME}" -abs --clearsign \
+	    gpg --default-key "${KEY_NAME}" -abs --clearsign \
 		< "${dist}/Release" \
 		> "${dist}/InRelease"
 	fi
@@ -216,7 +217,11 @@ release()
 usage()
 {
     cat <<EOF
-Usage:	${PROG} command
+Usage:	${PROG} -r repo command
+
+Options:
+-h			Show this usage
+-r			Select the repository to work on
 
 Commands:
 - dist			Sync local repo to web server
@@ -236,6 +241,9 @@ EOF
 # 345678901234567890123456789012345678901234567890123456789012345678901234567890
 }
 
+DATE="$(date -Ru)"
+YEAR="$(date +%Y)"
+
 if [ -f "${CONFFILE}" ]
 then
     if [ -r "${CONFFILE}" ]
@@ -249,21 +257,47 @@ else
     CONFSTATUS="not found"
 fi
 
-while getopts h opt
+# Don't allow setting these in config file
+
+repo=
+
+while getopts hr: opt
 do
     case "${opt}" in
     h) usage; exit 0;;
+    r) repo="${OPTARG}";;
     *) usage 1>&2; exit 1;;
     esac
 done
 shift $((${OPTIND} - 1))
 
-DATE="$(date -Ru)"
+case "${repo}" in
+'')
+    die 'Use -r to specify a repo'
+    ;;
+esac
 
-YEAR="$(date +%Y)"
-NAME="TCSH Signing Key ${YEAR}"
+if [ -f "${CONFFILE}-${repo}" ]
+then
+    if [ -r "${CONFFILE}-${repo}" ]
+    then
+	. "${CONFFILE}-${repo}"
+    else
+	die "${CONFFILE}-${repo}: Permission denied"
+    fi
+else
+    die "${CONFFILE}-${repo}: No such file"
+fi
 
-GNUPGHOME="${HOME}/.tcsh-gnupg/signing-${YEAR}"
+: ${GNUPGHOME}
+: ${KEY_EMAIL}
+: ${KEY_NAME}
+: ${LOCAL_REPO}
+: ${REMOTE_HOST}
+: ${REMOTE_REPO}
+: ${REPO_ORIGIN}
+: ${REPO_SUITE}
+
 export GNUPGHOME
 
 GPG_TTY="$(tty)"
@@ -272,30 +306,28 @@ export GPG_TTY
 gpgconf --kill gpg-agent
 trap "gpgconf --kill gpg-agent" 0 1 2 15
 
-ROOT="${HOME}/work/repos/tcsh"
-
-REMOTE_HOST=pyry.gw.fi
-REMOTE_ROOT=.www/sites/deb.tcsh.org/repo
 
 case "${1:-usage}" in
 dist)
-    if [ ! -d "${ROOT}" ]
+    if [ ! -d "${LOCAL_REPO}" ]
     then
-	die "${ROOT} does not exist!"
+	die "${LOCAL_REPO}: No such directory"
     fi
-    rsync -PaHvSs --delete "${ROOT}/" "${REMOTE_HOST}:${REMOTE_ROOT}/"
+    rsync -PaHvSs --delete \
+	"${LOCAL_REPO}/" \
+	"${REMOTE_HOST}:${REMOTE_REPO}/"
     ;;
 edit-key)
-    gpg --edit-key "${NAME}"
+    gpg --edit-key "${KEY_NAME}"
     ;;
 export-private-key)
-    gpg --armor --export-secret-keys "${NAME}"
+    gpg --armor --export-secret-keys "${KEY_NAME}"
     ;;
 export-public-key)
-    gpg --armor --export "${NAME}"
+    gpg --armor --export "${KEY_NAME}"
     ;;
 export-public-key-bin)
-    gpg --export "${NAME}"
+    gpg --export "${KEY_NAME}"
     ;;
 generate-key)
     if [ -d "${GNUPGHOME}" ]
@@ -312,7 +344,7 @@ list-keys)
     gpg --batch --list-keys
     ;;
 release)
-    release "${ROOT}"
+    release "${LOCAL_REPO}"
     ;;
 usage)
     usage
