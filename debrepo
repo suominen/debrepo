@@ -172,6 +172,7 @@ rebuild_repo()
 	    fi
 	done
 
+	[ -f "${dist}/Release" ] || echo Empty > "${dist}/Release"
 	{
 	    output_release_head "${os}" "${codename}"
 	    output_release_files "${dist}" "${comp}"
