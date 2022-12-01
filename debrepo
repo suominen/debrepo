@@ -160,7 +160,7 @@ rebuild_repo()
 	do
 	    bin="${dist}/${comp}/binary-${arch}"
 	    mkdir -p "${bin}"
-	    dpkg-scanpackages --arch "${arch}" "${pool}" \
+	    dpkg-scanpackages -m -a "${arch}" "${pool}" \
 		> "${bin}/.Packages.new"
 	    if cmp -s "${bin}/.Packages.new" "${bin}/Packages"
 	    then
