@@ -69,8 +69,8 @@ list_codenames()
     os="${1}"
 
     case "${os}" in
-    debian) echo bullseye buster stretch;;
-    ubuntu) echo jammy impish focal bionic;;
+    debian) echo bookworm bullseye buster stretch;;
+    ubuntu) echo kinetic jammy impish focal bionic;;
     esac
 }
 
@@ -314,7 +314,8 @@ dist)
     then
 	die "${LOCAL_REPO}: No such directory"
     fi
-    rsync -PaHvSs --delete \
+    rsync -Pv -crstOogp --delete \
+	--chmod Fgo-w,a+rX \
 	"${LOCAL_REPO}/" \
 	"${REMOTE_HOST}:${REMOTE_REPO}/"
     ;;
