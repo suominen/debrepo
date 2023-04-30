@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# Copyright (c) 2022 Kimmo Suominen
+# Copyright (c) 2022-2023 Kimmo Suominen
 # All rights reserved.
 #
 # Redistribution and use in source and binary forms, with or without
@@ -83,6 +83,11 @@ list_files()
 
     find "${root}/${comp}" -type f -print \
     | sed -e "s,^${root}/,,"
+}
+
+msg()
+{
+    echo "${PROG}: ${@}" 1>&2
 }
 
 output_file_hashes()
@@ -294,8 +299,7 @@ fi
 : ${KEY_EMAIL}
 : ${KEY_NAME}
 : ${LOCAL_REPO}
-: ${REMOTE_HOST}
-: ${REMOTE_REPO}
+: ${REMOTES}
 : ${REPO_ORIGIN}
 : ${REPO_SUITE}
 
@@ -314,10 +318,14 @@ dist)
     then
 	die "${LOCAL_REPO}: No such directory"
     fi
-    rsync -Pv -crstOogp --delete \
-	--chmod Fgo-w,a+rX \
-	"${LOCAL_REPO}/" \
-	"${REMOTE_HOST}:${REMOTE_REPO}/"
+    for remote in ${REMOTES}
+    do
+	msg "Publishing to ${remote}"
+	rsync -crstOogp --delete \
+	    --chmod Fgo-w,a+rX \
+	    "${LOCAL_REPO}/" \
+	    "${remote}/"
+    done
     ;;
 edit-key)
     gpg --edit-key "${KEY_NAME}"
