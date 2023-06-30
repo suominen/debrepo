@@ -69,8 +69,8 @@ list_codenames()
     os="${1}"
 
     case "${os}" in
-    debian) echo bookworm bullseye buster stretch;;
-    ubuntu) echo kinetic jammy impish focal bionic;;
+    debian) echo trixie bookworm bullseye buster;;
+    ubuntu) echo mantic lunar kinetic jammy focal bionic;;
     esac
 }
 
