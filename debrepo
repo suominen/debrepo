@@ -321,10 +321,22 @@ dist)
     for remote in ${REMOTES}
     do
 	msg "Publishing to ${remote}"
-	rsync -crstOogp --delete \
-	    --chmod Fgo-w,a+rX \
-	    "${LOCAL_REPO}/" \
-	    "${remote}/"
+	case "${remote}" in
+	s3:*)
+	    aws \
+		${AWS_PROFILE:+--profile="${AWS_PROFILE}"} \
+		s3 sync \
+		"${LOCAL_REPO}/" \
+		"${remote}/" \
+		--delete
+	    ;;
+	*)
+	    rsync -crstOogp --delete \
+		--chmod Fgo-w,a+rX \
+		"${LOCAL_REPO}/" \
+		"${remote}/"
+	    ;;
+	esac
     done
     ;;
 edit-key)
