@@ -329,6 +329,11 @@ dist)
 		"${LOCAL_REPO}/" \
 		"${remote}/" \
 		--delete
+	    aws \
+		${AWS_PROFILE:+--profile="${AWS_PROFILE}"} \
+		cloudfront create-invalidation \
+		--distribution-id "${CF_DISTRIBUTION_ID}" \
+		--paths "${CF_DISTRIBUTION_PATHS}"
 	    ;;
 	*)
 	    rsync -crstOogp --delete \
