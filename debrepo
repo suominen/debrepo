@@ -329,7 +329,7 @@ dist)
 		"${LOCAL_REPO}/" \
 		"${remote}/" \
 		--delete
-	    eval aws --no-paginate \
+	    eval aws \
 		${AWS_PROFILE:+--profile="'${AWS_PROFILE}'"} \
 		cloudfront create-invalidation \
 		--distribution-id "'${CF_DISTRIBUTION_ID}'" \
@@ -366,6 +366,12 @@ generate-key)
     ;;
 help)
     usage
+    ;;
+list-invalidations)
+    aws \
+	${AWS_PROFILE:+--profile="${AWS_PROFILE}"} \
+	cloudfront list-invalidations \
+	--distribution-id "${CF_DISTRIBUTION_ID}"
     ;;
 list-keys)
     gpg --batch --list-keys
