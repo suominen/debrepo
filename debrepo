@@ -70,7 +70,7 @@ list_codenames()
 
     case "${os}" in
     debian) echo trixie bookworm bullseye buster;;
-    ubuntu) echo mantic lunar kinetic jammy focal bionic;;
+    ubuntu) echo noble mantic jammy focal bionic;;
     esac
 }
 
