@@ -309,7 +309,8 @@ GPG_TTY="$(tty)"
 export GPG_TTY
 
 gpgconf --kill gpg-agent
-trap "gpgconf --kill gpg-agent" 0 1 2 15
+trap "gpgconf --kill gpg-agent" 0
+trap : 1 2 3 15
 
 
 case "${1:-usage}" in
