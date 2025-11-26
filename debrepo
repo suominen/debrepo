@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# Copyright (c) 2022-2024 Kimmo Suominen
+# Copyright (c) 2022-2025 Kimmo Suominen
 # All rights reserved.
 #
 # Redistribution and use in source and binary forms, with or without
@@ -69,8 +69,8 @@ list_codenames()
     os="${1}"
 
     case "${os}" in
-    debian) echo trixie bookworm bullseye buster;;
-    ubuntu) echo noble mantic jammy focal bionic;;
+    debian) echo forky trixie bookworm bullseye;;
+    ubuntu) echo questing plucky noble jammy focal bionic;;
     esac
 }
 
