@@ -6,11 +6,17 @@ repository can be refreshed for a new Debian release.
 
 ## Repository layout
 
-Each apt repository is a directory tree on the publishing host, signed
-and synced to the web servers with `debrepo`
-(`~/bin/share/debrepo`). The stable repository, `gw-stable`, is
-served as `https://repo.gw.fi/stable/debian`; a testing repository is
-served as `https://repo.gw.fi/testing/debian`.
+Each apt repository is a directory tree on the publishing host,
+`beowulf.gw.fi`, signed and synced to the web servers with `debrepo`.
+There are two:
+
+- `gw-stable`, in `~/work/repos/gw-stable`, served as
+  `https://repo.gw.fi/stable/debian`;
+- `gw-testing`, in `~/work/repos/gw-testing`, served as
+  `https://repo.gw.fi/testing/debian`.
+
+The repository name is also the name `debrepo` takes with `-r`. Both
+trees have the same layout:
 
     gw-stable/debian/
         dists/<codename>/
@@ -169,26 +175,39 @@ The host where sources are prepared also needs `devscripts`, for
 ## Publishing
 
 Publishing makes the packages available to every host that uses the
-repository, so it is done by hand, with review, on the host that has
-the `debrepo` configuration (`~/.config/debrepo/config-<repo>`) and
-the signing key.
+repository, so it is done by hand, with review. The signing key and
+the `debrepo` configuration (`~/.config/debrepo/config-<repo>`) are
+on beowulf, so the last three steps run there. The examples publish
+to `gw-testing`; for `gw-stable` change the name in each command.
 
-1. Copy the `.deb` files and the source package into the pool of the
-   local repository (`LOCAL_REPO` in the configuration):
+1. On the build host, in the directory with the build results, copy
+   the `.deb` files and the source package into the pool on beowulf:
 
        rsync -Pv -crstuOp --chmod Fgo-w,a+rX \
+           --exclude '*-dbgsym_*' \
            ./*.deb ./*.dsc ./*.tar.* \
-           <LOCAL_REPO>/debian/pool/<codename>/main/
+           beowulf.gw.fi:work/repos/gw-testing/debian/pool/<codename>/main/
 
-   Leave out `-dbgsym` packages unless they are wanted. The source
-   package is the `.dsc` and every file it names. `debrepo release`
-   stops, changing nothing for that codename, when a `.dsc` is
+   The source package is the `.dsc` and every file it names. Drop the
+   `--exclude` when the `-dbgsym` packages are wanted. Packages built
+   for another architecture are copied the same way from where they
+   were collected.
+
+2. On beowulf, rebuild and sign the indexes:
+
+       debrepo -r gw-testing release
+
+   `debrepo` has to be version 1.19 or later for the source index.
+   It stops, changing nothing for that codename, when a `.dsc` is
    unusable or a file it names is not in the pool.
 
-2. Rebuild and sign the indexes:
+3. Check the result before it goes out: `Release` changed only for
+   the codenames that got new files, and the new packages are listed.
 
-       debrepo -r <repo> release
+       cd ~/work/repos/gw-testing/debian/dists/<codename>
+       grep -A1 '^Package: <name>$' main/binary-*/Packages main/source/Sources
+       gpg --verify InRelease
 
-3. Sync to the web servers:
+4. Sync to the web servers:
 
-       debrepo -r <repo> dist
+       debrepo -r gw-testing dist

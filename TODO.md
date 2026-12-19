@@ -60,3 +60,7 @@ Also in the testing repository (`gw-testing`, trixie, amd64 only):
   whether `generate_key` can create the key with a passphrase
   directly. What the original problem was is not recorded.
 - [ ] Keep the `.buildinfo` and build log of each published build.
+- [ ] Give `debrepo` a command for the upload step: copy the `.deb`
+  files and the source package of a build into the pool of a
+  codename, so that the `rsync` in the publishing steps is not typed
+  by hand.
