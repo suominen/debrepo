@@ -7,6 +7,7 @@ Build-Depends:
  apt <!nocheck>,
  gpg <!nocheck>,
  gpg-agent <!nocheck>,
+ rsync <!nocheck>,
  xz-utils <!nocheck>,
 Standards-Version: 4.7.2
 Rules-Requires-Root: no

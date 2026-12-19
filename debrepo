@@ -43,6 +43,35 @@ die()
     exit 1
 }
 
+# Output the names of the files a .dsc lists
+dsc_files()
+{
+    awk '
+	/^Files:/ { files = 1; next }
+	/^[^ ]/ { files = 0 }
+	files && NF == 3 { print $3 }
+    ' "${1}"
+}
+
+# Output the OS whose pool holds a codename
+find_os()
+{
+    local codename os
+
+    for os in debian ubuntu
+    do
+	for codename in $(list_codenames "${os}")
+	do
+	    if [ "${codename}" = "${1}" ]
+	    then
+		echo "${os}"
+		return 0
+	    fi
+	done
+    done
+    return 1
+}
+
 generate_key()
 {
     gpg --batch --generate-key <<-EOF
@@ -293,6 +322,86 @@ update_index()
     fi
 }
 
+upload()
+{
+    local codename dir file n name names os repo
+
+    if [ ${#} -lt 2 ]
+    then
+	usage 1>&2
+	exit 2
+    fi
+    codename="${1}"
+    shift
+
+    os="$(find_os "${codename}")" ||
+    die "Unknown codename: ${codename}"
+    repo="${UPLOAD_REPO:-${LOCAL_REPO:-}}"
+    if [ -z "${repo}" ]
+    then
+	die 'Set UPLOAD_REPO or LOCAL_REPO in the configuration'
+    fi
+
+    # Rebuild the argument list, adding the files each .dsc names
+    n=${#}
+    while [ "${n}" -gt 0 ]
+    do
+	file="${1}"
+	shift
+	n=$((n - 1))
+	# rsync must take a name neither for an option nor for host:path
+	case "${file}" in
+	/*|./*|../*) ;;
+	*) file="./${file}";;
+	esac
+	case "${file}" in
+	*.deb)
+	    set -- "${@}" "${file}"
+	    ;;
+	*.dsc)
+	    if [ ! -f "${file}" ]
+	    then
+		die "${file}: No such file"
+	    fi
+	    dir="${file%/*}"
+	    set -- "${@}" "${file}"
+	    # A .dsc may name only plain files next to itself
+	    names="$(dsc_files "${file}")"
+	    set -f
+	    for name in ${names}
+	    do
+		case "${name}" in
+		[!A-Za-z0-9]*|*[!A-Za-z0-9.+~_-]*)
+		    die "${file}: Bad file name: ${name}"
+		    ;;
+		esac
+		set -- "${@}" "${dir}/${name}"
+	    done
+	    set +f
+	    ;;
+	*)
+	    die "${file}: Not a .deb or .dsc file"
+	    ;;
+	esac
+    done
+    for file
+    do
+	if [ ! -f "${file}" ]
+	then
+	    die "${file}: No such file"
+	fi
+    done
+
+    # A pool made here must be readable by the web server
+    umask 022
+    msg "Uploading to ${repo}/${os}/pool/${codename}/main"
+    rsync -crstuLOpv --mkpath \
+	--chmod Fgo-w,a+rX \
+	-- \
+	"${@}" \
+	"${repo}/${os}/pool/${codename}/main/"
+}
+
 usage()
 {
     cat <<EOF
@@ -312,7 +421,14 @@ Commands:
 - help			Show this usage
 - list-keys		List GPG keys
 - release		Rebuild the repository metadata
+- upload codename file ...
+			Copy .deb and .dsc files, and the files each
+			.dsc names, into the pool of a codename
 - usage			Show this usage
+
+The upload command copies to UPLOAD_REPO, or to LOCAL_REPO when that
+is not set, and needs no other setting. On a build host UPLOAD_REPO
+names the repository on the publishing host, as host:path.
 
 Default values can be set and changed in the configuration file.
 Using configuration file: ${CONFFILE} (${CONFSTATUS}).
@@ -367,6 +483,19 @@ then
 else
     die "${CONFFILE}-${repo}: No such file"
 fi
+
+# These need neither the key nor the rest of the configuration
+case "${1:-usage}" in
+help|usage)
+    usage
+    exit 0
+    ;;
+upload)
+    shift
+    upload "${@}"
+    exit 0
+    ;;
+esac
 
 : ${GNUPGHOME}
 : ${KEY_EMAIL}
@@ -443,9 +572,6 @@ generate-key)
     mkdir -p "${GNUPGHOME}"
     generate_key
     ;;
-help)
-    usage
-    ;;
 list-invalidations)
     aws \
 	${AWS_PROFILE:+--profile="${AWS_PROFILE}"} \
@@ -457,9 +583,6 @@ list-keys)
     ;;
 release)
     release "${LOCAL_REPO}"
-    ;;
-usage)
-    usage
     ;;
 *)
     die "Unknown command: ${1}"

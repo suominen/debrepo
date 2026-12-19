@@ -25,7 +25,7 @@ Also in the testing repository (`gw-testing`, trixie, amd64 only):
 
 ## New packages
 
-- [ ] `debrepo` — packaged as `1.20-1~gw+debian13` and built for trixie
+- [ ] `debrepo` — packaged as `1.21-1~gw+debian13` and built for trixie
   (`Architecture: all`). Still to do: publishing, then installing it
   on the publishing host in place of the script in `~/bin/share`.
 - [ ] `git` — `1:2.56.1-0+~gw+debian13` is built for trixie on amd64
@@ -60,7 +60,3 @@ Also in the testing repository (`gw-testing`, trixie, amd64 only):
   whether `generate_key` can create the key with a passphrase
   directly. What the original problem was is not recorded.
 - [ ] Keep the `.buildinfo` and build log of each published build.
-- [ ] Give `debrepo` a command for the upload step: copy the `.deb`
-  files and the source package of a build into the pool of a
-  codename, so that the `rsync` in the publishing steps is not typed
-  by hand.

@@ -1,0 +1,343 @@
+#!/bin/sh
+#
+# Test "debrepo upload".
+#
+# 20261219  Kimmo Suominen
+#
+
+set -eu
+umask 022
+
+PATH=/bin:/usr/bin
+export PATH
+
+PROG="${0##*/}"
+
+die()
+{
+    echo "${PROG}: ${*}" 1>&2
+    exit 1
+}
+
+usage()
+{
+    cat <<EOF
+Usage:	${PROG} [-h] [debrepo]
+
+Test that "debrepo upload" copies packages into the pool of a
+codename, brings the files a .dsc names, and refuses what does not
+belong in a pool. It runs without a terminal and with a configuration
+that sets nothing but the repository, as on a build host. Everything
+is made in a temporary directory, which is removed at the end. The
+script to test defaults to the debrepo next to the directory of this
+test; it must be named debrepo, as the name selects its configuration.
+
+Options:
+-h	Show this help
+EOF
+}
+
+while getopts h opt
+do
+    case "${opt}" in
+    h)  usage; exit 0;;
+    *)  usage 1>&2; exit 2;;
+    esac
+done
+shift $((${OPTIND} - 1))
+
+if [ ${#} -gt 1 ]
+then
+    usage 1>&2
+    exit 2
+fi
+
+DEBREPO="${1:-$(dirname "${0}")/../debrepo}"
+case "${DEBREPO}" in
+/*) ;;
+*)  DEBREPO="$(pwd)/${DEBREPO}";;
+esac
+if [ ! -x "${DEBREPO}" ]
+then
+    die "${DEBREPO}: Not executable"
+fi
+if [ "${DEBREPO##*/}" != debrepo ]
+then
+    die "${DEBREPO}: Must be named debrepo"
+fi
+
+for cmd in dpkg-deb dpkg-source rsync
+do
+    command -v "${cmd}" > /dev/null ||
+    die "${cmd} is required"
+done
+
+NAME=debrepo-test
+V=1.0
+
+tmp=$(mktemp -d)
+trap 'rm -rf "${tmp}"' EXIT
+trap 'exit 1' INT TERM HUP
+
+fails=0
+
+ok()
+{
+    echo "ok   - ${*}"
+}
+
+nok()
+{
+    echo "FAIL - ${*}"
+    fails=$((fails + 1))
+}
+
+# check description command [argument ...]
+check()
+{
+    local what
+
+    what="${1}"
+    shift
+
+    if "${@}" > /dev/null 2>&1
+    then
+	ok "${what}"
+    else
+	nok "${what}"
+    fi
+}
+
+# debrepo repo argument ...: run without a terminal, from the build
+# directory
+debrepo()
+{
+    local repo
+
+    repo="${1}"
+    shift
+
+    (
+	cd "${tmp}/build" &&
+	HOME="${tmp}/home" "${DEBREPO}" -r "${repo}" "${@}" \
+	    < /dev/null > "${tmp}/out" 2> "${tmp}/err"
+    )
+}
+
+# fails status command [argument ...]: the command exits with status
+fails()
+{
+    local rc want
+
+    want="${1}"
+    shift
+
+    rc=0
+    "${@}" || rc=${?}
+    [ "${rc}" -eq "${want}" ]
+}
+
+# The files in a tree, one per line
+tree()
+{
+    (
+	cd "${1}" 2> /dev/null &&
+	find . -type f |
+	sort
+    )
+}
+
+same_file()
+{
+    cmp -s "${tmp}/build/${1}" "${2}/${1}"
+}
+
+#
+# A source package and two binary packages to upload
+#
+
+mkdir -p "${tmp}/build/${NAME}-${V}/debian/source" \
+    "${tmp}/build/deb/DEBIAN" "${tmp}/home/.config/debrepo"
+cat > "${tmp}/build/${NAME}-${V}/debian/control" <<EOF
+Source: ${NAME}
+Section: misc
+Priority: optional
+Maintainer: Test <test@example.invalid>
+Standards-Version: 4.7.2
+
+Package: ${NAME}
+Architecture: all
+Description: package for testing debrepo
+ Not a real package.
+EOF
+cat > "${tmp}/build/${NAME}-${V}/debian/changelog" <<EOF
+${NAME} (${V}) unstable; urgency=low
+
+  * Test package.
+
+ -- Test <test@example.invalid>  Sat, 19 Dec 2026 00:00:00 +0000
+EOF
+echo '3.0 (native)' > "${tmp}/build/${NAME}-${V}/debian/source/format"
+cat > "${tmp}/build/deb/DEBIAN/control" <<EOF
+Package: ${NAME}
+Version: ${V}
+Architecture: all
+Maintainer: Test <test@example.invalid>
+Description: package for testing debrepo
+ Not a real package.
+EOF
+DSC="${NAME}_${V}.dsc"
+TAR="${NAME}_${V}.tar.xz"
+DEB="${NAME}_${V}_all.deb"
+DEB2="${NAME}-more_${V}_all.deb"
+(
+    cd "${tmp}/build" &&
+    dpkg-source -b "${NAME}-${V}" &&
+    dpkg-deb --root-owner-group -b deb "${DEB}" &&
+    cp "${DEB}" "${DEB2}" &&
+    echo changes > "${NAME}_${V}_all.changes" &&
+    chmod 600 "${DEB}"
+) > "${tmp}/out" 2>&1 ||
+{
+    cat "${tmp}/out"
+    die 'building the test packages failed'
+}
+
+# "build" sets nothing but where to upload, as on a build host;
+# "pub" has only the local repository, as on the publishing host
+cat > "${tmp}/home/.config/debrepo/config-build" <<EOF
+UPLOAD_REPO='${tmp}/up'
+EOF
+cat > "${tmp}/home/.config/debrepo/config-pub" <<EOF
+LOCAL_REPO='${tmp}/local'
+EOF
+cat > "${tmp}/home/.config/debrepo/config-both" <<EOF
+LOCAL_REPO='${tmp}/local'
+UPLOAD_REPO='${tmp}/both'
+EOF
+: > "${tmp}/home/.config/debrepo/config-none"
+
+up="${tmp}/up/debian/pool/trixie/main"
+
+#
+# Packages and a source go into the pool, which is made on demand
+#
+
+check 'upload succeeds' debrepo build upload trixie "${DEB}" "${DEB2}" "${DSC}"
+check 'the first .deb is in the pool' same_file "${DEB}" "${up}"
+check 'the second .deb is in the pool' same_file "${DEB2}" "${up}"
+check 'the .dsc is in the pool' same_file "${DSC}" "${up}"
+check 'the tarball the .dsc names is in the pool' same_file "${TAR}" "${up}"
+check 'nothing else is in the repository' \
+    test "$(tree "${tmp}/up" | wc -l)" -eq 4
+check 'a private file becomes readable' \
+    test "$(stat -c %a "${up}/${DEB}")" = 644
+check 'the pool it made is world-readable' \
+    test "$(stat -c %a "${up}")" = 755
+check 'the destination is reported' \
+    grep -q "Uploading to ${tmp}/up/debian/pool/trixie/main" "${tmp}/err"
+
+check 'a .dsc given by path brings its files' \
+    sh -c 'cd / && HOME="${1}" "${2}" -r build upload bookworm "${3}" \
+	< /dev/null' sh "${tmp}/home" "${DEBREPO}" "${tmp}/build/${DSC}"
+check 'its tarball is in that pool' \
+    same_file "${TAR}" "${tmp}/up/debian/pool/bookworm/main"
+
+check 'an Ubuntu codename goes to the ubuntu tree' \
+    debrepo build upload noble "${DEB}"
+check 'the .deb is in the ubuntu pool' \
+    same_file "${DEB}" "${tmp}/up/ubuntu/pool/noble/main"
+
+check 'LOCAL_REPO is used without UPLOAD_REPO' \
+    debrepo pub upload trixie "${DEB}"
+check 'the .deb is in the local pool' \
+    same_file "${DEB}" "${tmp}/local/debian/pool/trixie/main"
+
+check 'UPLOAD_REPO wins over LOCAL_REPO' \
+    debrepo both upload trixie "${DEB2}"
+check 'the .deb is in the upload repository' \
+    same_file "${DEB2}" "${tmp}/both/debian/pool/trixie/main"
+check 'the .deb is not in the local repository' \
+    test ! -e "${tmp}/local/debian/pool/trixie/main/${DEB2}"
+
+# A tarball that is a symbolic link, as uscan leaves it
+mkdir "${tmp}/build/link"
+cp "${tmp}/build/${DSC}" "${tmp}/build/link/"
+ln -s "../${TAR}" "${tmp}/build/link/${TAR}"
+check 'a symbolic link is uploaded' \
+    debrepo build upload forky "link/${DSC}"
+check 'the pool gets the file it points to' \
+    same_file "${TAR}" "${tmp}/up/debian/pool/forky/main"
+check 'the pool copy is a regular file' \
+    test ! -L "${tmp}/up/debian/pool/forky/main/${TAR}"
+
+check 'help works with only the upload setting' debrepo build help
+check 'help prints the usage' grep -q '^Usage:' "${tmp}/out"
+
+#
+# What cannot be uploaded is refused, and nothing is copied
+#
+
+rm -f "${up}/${DEB2}"
+tree "${tmp}/up" > "${tmp}/tree.1"
+
+check 'an unknown codename fails' \
+    fails 1 debrepo build upload nosuch "${DEB2}"
+check 'the codename is named' \
+    grep -q 'Unknown codename: nosuch' "${tmp}/err"
+
+check 'a file that is no package fails' \
+    fails 1 debrepo build upload trixie "${DEB2}" "${NAME}_${V}_all.changes"
+check 'the file is named' \
+    grep -q "${NAME}_${V}_all.changes: Not a .deb or .dsc file" "${tmp}/err"
+
+check 'a missing .deb fails' \
+    fails 1 debrepo build upload trixie "${DEB2}" missing_1_all.deb
+check 'the missing .deb is named' \
+    grep -q 'missing_1_all.deb: No such file' "${tmp}/err"
+
+mv "${tmp}/build/${TAR}" "${tmp}/"
+check 'a .dsc whose tarball is missing fails' \
+    fails 1 debrepo build upload trixie "${DEB2}" "${DSC}"
+check 'the missing tarball is named' \
+    grep -q "${TAR}: No such file" "${tmp}/err"
+mv "${tmp}/${TAR}" "${tmp}/build/"
+
+# A .dsc may not reach outside its directory, nor name a pattern
+echo secret > "${tmp}/secret"
+for bad in ../secret '*' -e.tar.xz
+do
+    sed -e "s|^\( [0-9a-f]* [0-9]* \).*|\1${bad}|" "${tmp}/build/${DSC}" \
+	> "${tmp}/build/bad_1.dsc"
+    check "a .dsc naming ${bad} fails" \
+	fails 1 debrepo build upload trixie "${DEB2}" bad_1.dsc
+    check "the name ${bad} is reported" \
+	grep -qF "bad_1.dsc: Bad file name: ${bad}" "${tmp}/err"
+done
+rm -f "${tmp}/build/bad_1.dsc"
+
+# File names that rsync could take for an option or a remote host
+cp "${tmp}/build/${DEB}" "${tmp}/build/-e_${V}_all.deb"
+cp "${tmp}/build/${DEB}" "${tmp}/build/host:x_${V}_all.deb"
+check 'odd file names are copied as files' \
+    debrepo pub upload bookworm "-e_${V}_all.deb" "host:x_${V}_all.deb"
+check 'the name starting with a dash is in the pool' \
+    same_file "-e_${V}_all.deb" "${tmp}/local/debian/pool/bookworm/main"
+check 'the name with a colon is in the pool' \
+    same_file "host:x_${V}_all.deb" "${tmp}/local/debian/pool/bookworm/main"
+
+check 'a configuration without a repository fails' \
+    fails 1 debrepo none upload trixie "${DEB2}"
+check 'the settings are named' \
+    grep -q 'Set UPLOAD_REPO or LOCAL_REPO' "${tmp}/err"
+
+check 'upload without files is a usage error' \
+    fails 2 debrepo build upload trixie
+check 'the usage is shown' grep -q '^Usage:' "${tmp}/err"
+
+tree "${tmp}/up" > "${tmp}/tree.2"
+check 'none of the refused uploads copied anything' \
+    cmp -s "${tmp}/tree.1" "${tmp}/tree.2"
+
+echo "failures: ${fails}"
+[ "${fails}" -eq 0 ]

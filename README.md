@@ -94,6 +94,12 @@ running Debian; every build host needs:
 The host where sources are prepared also needs `devscripts`, for
 `dch` and `uscan`.
 
+The host that uploads the results needs `debrepo` and, for each
+repository, a `~/.config/debrepo/config-<repo>` that says where the
+repository is on the publishing host:
+
+    UPLOAD_REPO='beowulf.gw.fi:work/repos/gw-testing'
+
 ## Building
 
 1. Update the source. For a new upstream release of Debian-packaged
@@ -183,15 +189,14 @@ to `gw-testing`; for `gw-stable` change the name in each command.
 1. On the build host, in the directory with the build results, copy
    the `.deb` files and the source package into the pool on beowulf:
 
-       rsync -Pv -crstuOp --chmod Fgo-w,a+rX \
-           --exclude '*-dbgsym_*' \
-           ./*.deb ./*.dsc ./*.tar.* \
-           beowulf.gw.fi:work/repos/gw-testing/debian/pool/<codename>/main/
+       debrepo -r gw-testing upload <codename> \
+           $(ls ./*.deb | grep -v -- '-dbgsym_') ./*.dsc
 
-   The source package is the `.dsc` and every file it names. Drop the
-   `--exclude` when the `-dbgsym` packages are wanted. Packages built
-   for another architecture are copied the same way from where they
-   were collected.
+   A `.dsc` brings every file it names, so the tarballs are not
+   listed. Give plain `./*.deb` when the `-dbgsym` packages are
+   wanted. `upload` takes only `.deb` and `.dsc` files, and copies
+   nothing when one of them, or a file a `.dsc` names, is missing.
+   It makes the pool of a codename that has none yet.
 
 2. On beowulf, rebuild and sign the indexes:
 

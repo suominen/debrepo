@@ -184,12 +184,12 @@ check 'tty reports no terminal on /dev/null' sh -c '! tty < /dev/null'
 check 'help succeeds' notty help
 check 'help prints the usage' grep -q '^Usage:' "${tmp}/out"
 check 'help prints no error' test ! -s "${tmp}/err"
-check 'GPG_TTY was looked at' test -e "${tmp}/gpg_tty"
-check 'a stale GPG_TTY is not passed on' test ! -s "${tmp}/gpg_tty"
 
 check 'generate-key succeeds' notty generate-key
 check 'list-keys succeeds' notty list-keys
 check 'list-keys shows the key' grep -q 'Test Signing Key' "${tmp}/out"
+check 'GPG_TTY was looked at' test -e "${tmp}/gpg_tty"
+check 'a stale GPG_TTY is not passed on' test ! -s "${tmp}/gpg_tty"
 
 check 'release succeeds' notty release
 check 'Packages is built' test -s "${dist}/main/binary-amd64/Packages"
