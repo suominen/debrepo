@@ -23,15 +23,6 @@ Also in the testing repository (`gw-testing`, trixie, amd64 only):
 
 - [ ] `dhcpsd` — `0.0.6`, with its `-dbgsym` package.
 
-## New packages
-
-- [ ] `debrepo` — packaged as `1.21-1~gw+debian13` and built for trixie
-  (`Architecture: all`). Still to do: publishing, then installing it
-  on the publishing host in place of the script in `~/bin/share`.
-- [ ] `git` — `1:2.56.1-0+~gw+debian13` is built for trixie on amd64
-  and arm64 from the `gw-trixie` branch of `suominen/debian-git`.
-  Still to do: publishing.
-
 ## Process
 
 - [ ] Decide which codenames are still built. `debrepo` lists forky,

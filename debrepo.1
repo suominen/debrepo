@@ -1,0 +1,422 @@
+.\" Copyright (c) 2026 Kimmo Suominen
+.\" All rights reserved.
+.\"
+.\" Redistribution and use in source and binary forms, with or without
+.\" modification, are permitted provided that the following conditions
+.\" are met:
+.\"
+.\" 1. Redistributions of source code must retain the above copyright
+.\"    notice, this list of conditions and the following disclaimer.
+.\"
+.\" 2. Redistributions in binary form must reproduce the above copyright
+.\"    notice, this list of conditions and the following disclaimer
+.\"    in the documentation and/or other materials provided with the
+.\"    distribution.
+.\"
+.\" THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+.\" "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+.\" LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+.\" A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+.\" HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+.\" SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+.\" LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+.\" DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+.\" THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+.\" (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+.\" OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+.\"
+.Dd December 19, 2026
+.Dt DEBREPO 1
+.Os
+.Sh NAME
+.Nm debrepo
+.Nd maintain small signed apt repositories
+.Sh SYNOPSIS
+.Nm
+.Fl h
+.Nm
+.Fl r Ar repo
+.Op Ar command Op Ar argument ...
+.Sh DESCRIPTION
+.Nm
+maintains apt repositories that are kept as a directory tree on one
+host and served as static files by others.
+It copies packages into the tree, builds and signs the indexes that
+.Xr apt 8
+reads, and syncs the tree to the web servers.
+.Pp
+The options are as follows:
+.Bl -tag -width "-r repo"
+.It Fl h
+Show a summary of the commands, and the configuration file in use.
+.It Fl r Ar repo
+Select the repository to work on.
+The name selects the configuration file; see
+.Sx FILES .
+It is required for every command.
+.El
+.Ss Repository layout
+A repository is the directory named by
+.Va LOCAL_REPO .
+Below it, each operating system has a tree,
+.Pa debian
+or
+.Pa ubuntu ,
+with one pool and one set of indexes per release codename:
+.Bd -literal -offset indent
+debian/pool/<codename>/main/
+debian/dists/<codename>/Release
+debian/dists/<codename>/Release.gpg
+debian/dists/<codename>/InRelease
+debian/dists/<codename>/main/binary-<arch>/Packages
+debian/dists/<codename>/main/binary-<arch>/Packages.xz
+debian/dists/<codename>/main/source/Sources
+debian/dists/<codename>/main/source/Sources.xz
+.Ed
+.Pp
+There is one component,
+.Pa main ,
+and the architectures are amd64 and arm64.
+The pool of a codename is flat and holds the
+.Pa .deb
+files, and optionally source packages: each
+.Pa .dsc
+file with the files it names.
+.Pp
+The codenames
+.Nm
+handles are fixed in the script:
+forky, trixie, bookworm and bullseye for Debian, and
+questing, plucky, noble, jammy, focal and bionic for Ubuntu.
+A codename without a pool is skipped.
+.Ss Commands
+.Bl -tag -width Ds
+.It Cm dist
+Sync the repository to each destination in
+.Va REMOTES ,
+removing files there that the repository no longer has.
+A destination that starts with
+.Dq s3:
+is synced with
+.Xr aws 1 ,
+after which the paths in
+.Va CF_DISTRIBUTION_PATHS
+are invalidated in the CloudFront distribution
+.Va CF_DISTRIBUTION_ID .
+Any other destination is synced with
+.Xr rsync 1 .
+.It Cm edit-key
+Edit the signing key with
+.Xr gpg 1 ,
+for example to set its passphrase.
+.It Cm export-private-key
+Write the secret signing key to the standard output, ASCII armored.
+.It Cm export-public-key
+Write the public signing key to the standard output, ASCII armored.
+.It Cm export-public-key-bin
+Write the public signing key to the standard output in binary form,
+as wanted for a file in
+.Pa /usr/share/keyrings .
+.It Cm generate-key
+Create the directory
+.Va GNUPGHOME
+and in it a new 4096-bit RSA signing key named
+.Va KEY_NAME
+with the address
+.Va KEY_EMAIL .
+The key does not expire and has no passphrase; use
+.Cm edit-key
+to set one.
+It is an error for the directory to exist.
+.It Cm help
+Show the same summary as
+.Fl h .
+.It Cm list-invalidations
+List the invalidations of the CloudFront distribution
+.Va CF_DISTRIBUTION_ID .
+.It Cm list-keys
+List the keys in
+.Va GNUPGHOME .
+.It Cm release
+Rebuild the indexes of every codename that has a pool, and sign them.
+.Pp
+.Pa Packages
+is built for each architecture with
+.Xr dpkg-scanpackages 1 ,
+and lists every version of a package that is in the pool.
+A pool that holds
+.Pa .dsc
+files also gets
+.Pa Sources ,
+built with
+.Xr dpkg-scansources 1 ;
+without any, the codename has no
+.Pa main/source
+directory.
+.Pa Release
+lists the indexes with their MD5, SHA-1 and SHA-256 checksums, and is
+signed as
+.Pa Release.gpg
+and
+.Pa InRelease
+with the key named
+.Va KEY_NAME .
+.Pp
+A codename whose
+.Pa Release
+would not change, apart from its date, keeps it and its signatures.
+The command stops, before any index of that codename is changed,
+when a
+.Pa .dsc
+cannot be used or a file it names is not in the pool.
+When signing fails, the old
+.Pa Release
+and its signatures are kept, and the next run signs again.
+.It Cm upload Ar codename Ar
+Copy files into the pool of
+.Ar codename ,
+which must be one of the codenames
+.Nm
+handles, with
+.Xr rsync 1 ,
+creating the pool if needed.
+Each
+.Ar file
+is a
+.Pa .deb
+or a
+.Pa .dsc
+file; the files a
+.Pa .dsc
+names are copied with it, and must be next to it, with names made of
+letters, digits and the characters
+.Dq .+~_-
+only.
+Nothing is copied when a file is missing or of another kind.
+A file in the pool that is newer than the one given is kept.
+.Pp
+The files go to the repository named by
+.Va UPLOAD_REPO ,
+or by
+.Va LOCAL_REPO
+when that is not set.
+No other setting is needed, so that a build host can upload to the
+host that holds the repository.
+.It Cm usage
+The same as
+.Cm help .
+.El
+.Pp
+Without a
+.Ar command ,
+.Nm
+shows the summary.
+.Sh ENVIRONMENT
+.Bl -tag -width GNUPGHOME
+.It Ev HOME
+The configuration files are looked for below this directory.
+.It Ev GNUPGHOME
+Set from the configuration for every command except
+.Cm help ,
+.Cm upload
+and
+.Cm usage .
+Those commands also stop the
+.Xr gpg-agent 1
+of that directory when they start and when they end.
+.It Ev GPG_TTY
+Set to the terminal on the standard input, and unset when there is
+none, as under
+.Xr cron 8 ,
+where
+.Xr gpg 1
+cannot ask for a passphrase on a terminal.
+.It Ev PATH
+Not used: commands are run from
+.Pa /usr/pkg/bin ,
+.Pa /bin
+and
+.Pa /usr/bin .
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa ~/.config/debrepo/config
+Settings shared by all repositories.
+Optional.
+.It Pa ~/.config/debrepo/config- Ns Ar repo
+Settings of the repository
+.Ar repo .
+Required.
+.El
+.Pp
+Both are
+.Xr sh 1
+fragments that assign variables, read in that order.
+The directory is named after the program, so a copy of
+.Nm
+under another name reads another set of files.
+.Pp
+The commands other than
+.Cm help ,
+.Cm upload
+and
+.Cm usage
+need all of these to be set;
+.Va REMOTES
+may be empty:
+.Bl -tag -width REPO_NOT_AUTOMATIC
+.It Va GNUPGHOME
+The directory of the signing key, used for nothing else.
+.It Va KEY_EMAIL
+The address of the signing key.
+.It Va KEY_NAME
+The name of the signing key.
+.It Va LOCAL_REPO
+The directory of the repository.
+.It Va REMOTES
+The destinations
+.Cm dist
+syncs to, separated by spaces: for
+.Xr rsync 1
+as
+.Ar host : Ns Ar path ,
+or an S3 location as
+.Ar s3://bucket/path .
+.It Va REPO_ORIGIN
+The
+.Sy Origin
+field of
+.Pa Release .
+.It Va REPO_SUITE
+The
+.Sy Suite
+field of
+.Pa Release .
+.El
+.Pp
+These are optional:
+.Bl -tag -width REPO_NOT_AUTOMATIC
+.It Va AWS_PROFILE
+The profile
+.Xr aws 1
+is run with.
+.It Va CF_DISTRIBUTION_ID
+The CloudFront distribution in front of an S3 destination.
+Required with such a destination, and for
+.Cm list-invalidations .
+.It Va CF_DISTRIBUTION_PATHS
+The paths to invalidate in it after a sync.
+Required with an S3 destination.
+.It Va REPO_BUT_AUTOMATIC
+The
+.Sy ButAutomaticUpgrades
+field of
+.Pa Release .
+.It Va REPO_DESCRIPTION
+The
+.Sy Description
+field of
+.Pa Release .
+.It Va REPO_LABEL
+The
+.Sy Label
+field of
+.Pa Release .
+.It Va REPO_NOT_AUTOMATIC
+The
+.Sy NotAutomatic
+field of
+.Pa Release .
+.It Va UPLOAD_REPO
+Where
+.Cm upload
+copies to: the directory of the repository on the host that holds it,
+as
+.Ar host : Ns Ar path .
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+The configuration of a repository, in
+.Pa ~/.config/debrepo/config-example
+on the host that holds it:
+.Bd -literal -offset indent
+GNUPGHOME="${HOME}/.config/debrepo/gnupg-example"
+KEY_EMAIL='archive@example.org'
+KEY_NAME='Example Signing Key'
+LOCAL_REPO="${HOME}/repos/example"
+REMOTES='www1.example.org:/srv/repo www2.example.org:/srv/repo'
+REPO_ORIGIN='Example'
+REPO_SUITE='example'
+.Ed
+.Pp
+Create the signing key, protect it, and export the public key for
+the hosts that will use the repository:
+.Bd -literal -offset indent
+$ debrepo -r example generate-key
+$ debrepo -r example edit-key
+$ debrepo -r example export-public-key-bin > example-keyring.gpg
+.Ed
+.Pp
+On a build host, where
+.Pa ~/.config/debrepo/config-example
+holds only
+.Bd -literal -offset indent
+UPLOAD_REPO='repo.example.org:repos/example'
+.Ed
+.Pp
+upload the result of a build for trixie:
+.Bd -literal -offset indent
+$ debrepo -r example upload trixie ./*.deb ./*.dsc
+.Ed
+.Pp
+Then, on the host that holds the repository, rebuild the indexes and
+publish:
+.Bd -literal -offset indent
+$ debrepo -r example release
+$ debrepo -r example dist
+.Ed
+.Pp
+A host uses the repository with an entry such as this in a file with
+the suffix
+.Pa .sources
+in
+.Pa /etc/apt/sources.list.d ;
+see
+.Xr sources.list 5 .
+Add
+.Dq deb-src
+to the types when the repository has source packages:
+.Bd -literal -offset indent
+Types: deb
+URIs: https://repo.example.org/debian
+Suites: trixie
+Components: main
+Signed-By: /usr/share/keyrings/example-keyring.gpg
+.Ed
+.Sh SEE ALSO
+.Xr aws 1 ,
+.Xr dpkg-scanpackages 1 ,
+.Xr dpkg-scansources 1 ,
+.Xr gpg 1 ,
+.Xr gpg-agent 1 ,
+.Xr rsync 1 ,
+.Xr sources.list 5 ,
+.Xr apt 8
+.Sh AUTHORS
+.An Kimmo Suominen
+.Sh CAVEATS
+.Cm release
+replaces the indexes of a codename before it signs
+.Pa Release .
+If signing fails, the old
+.Pa Release
+no longer matches them until the next successful
+.Cm release ,
+so
+.Cm dist
+should not be run in between.
+.Pp
+.Cm dist
+syncs indexes and pool in one pass, and a client that fetches during
+the sync can see indexes that do not match.
