@@ -75,9 +75,14 @@ package could meet:
 ## Build host setup
 
 Builds run in a throw-away chroot created by `sbuild` in unshare
-mode, which needs no root once installed and no chroot maintenance:
+mode, which needs no root once installed and no chroot maintenance.
+Each architecture is built natively, on a host of that architecture
+running Debian; every build host needs:
 
-    sudo apt install sbuild mmdebstrap uidmap devscripts
+    sudo apt install sbuild mmdebstrap uidmap
+
+The host where sources are prepared also needs `devscripts`, for
+`dch` and `uscan`.
 
 ## Building
 
@@ -123,6 +128,24 @@ mode, which needs no root once installed and no chroot maintenance:
 
    The `.deb`, `.buildinfo` and `.changes` files land in the current
    directory. The `<version>` in file names has no epoch.
+
+8. Build the other architecture on a host of that architecture, from
+   the same source package. Copy the `.dsc` and the tarballs it names
+   into a scratch directory there, build without `-A` (the
+   architecture-independent packages already exist), and copy the
+   results back next to the others:
+
+       d=$(ssh <host> mktemp -d -p /var/tmp)
+       rsync -a <name>_<version>.dsc <name>_<version>.debian.tar.xz \
+           <name>_<upstream>.orig.tar.xz <host>:$d/
+       ssh <host> "cd $d && TMPDIR=/var/tmp sbuild --chroot-mode=unshare \
+           -d <codename> --no-arch-all --run-lintian <name>_<version>.dsc"
+       rsync -a "<host>:$d/*_<arch>.*" .
+       ssh <host> rm -rf $d
+
+   `TMPDIR=/var/tmp` keeps the chroot and the build tree off `/tmp`,
+   which is a small tmpfs on some hosts. Check the copies against the
+   checksums in the `.changes` file.
 
 ## Checking the result
 

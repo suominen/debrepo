@@ -26,13 +26,11 @@ Also in the testing repository (`gw-testing`, trixie, amd64 only):
 ## New packages
 
 - [ ] `git` — `1:2.56.1-0+~gw+debian13` is built for trixie on amd64
-  from the `gw-trixie` branch of `suominen/debian-git`. Still to do:
-  the arm64 build, and publishing.
+  and arm64 from the `gw-trixie` branch of `suominen/debian-git`.
+  Still to do: publishing.
 
 ## Process
 
-- [ ] Work out arm64 builds with sbuild. The amd64 build is verified;
-  arm64 has so far come from a separate arm64 build machine.
 - [ ] Decide which codenames are still built. `debrepo` lists forky,
   trixie, bookworm and bullseye; the repository has no forky pool yet.
 - [ ] Decide whether the arch `all` packages get the
