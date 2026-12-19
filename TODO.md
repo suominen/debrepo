@@ -25,6 +25,9 @@ Also in the testing repository (`gw-testing`, trixie, amd64 only):
 
 ## New packages
 
+- [ ] `debrepo` — packaged as `1.19-1~gw+debian13` and built for trixie
+  (`Architecture: all`). Still to do: publishing, then installing it
+  on the publishing host in place of the script in `~/bin/share`.
 - [ ] `git` — `1:2.56.1-0+~gw+debian13` is built for trixie on amd64
   and arm64 from the `gw-trixie` branch of `suominen/debian-git`.
   Still to do: publishing.

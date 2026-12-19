@@ -1,0 +1,31 @@
+Source: debrepo
+Section: admin
+Priority: optional
+Maintainer: Kimmo Suominen <kimmo@suominen.com>
+Build-Depends:
+ debhelper-compat (= 13),
+ apt <!nocheck>,
+ gpg <!nocheck>,
+ gpg-agent <!nocheck>,
+ xz-utils <!nocheck>,
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+
+Package: debrepo
+Architecture: all
+Depends:
+ dpkg-dev,
+ gpg,
+ gpg-agent,
+ rsync,
+ xz-utils,
+ ${misc:Depends},
+Recommends:
+ openssh-client,
+Suggests:
+ awscli,
+Description: maintain small signed apt repositories
+ debrepo builds the package and source indexes of a local apt
+ repository from a pool of packages, signs the release files with a
+ dedicated GnuPG key, and syncs the repository to web servers with
+ rsync or to an S3 bucket.
