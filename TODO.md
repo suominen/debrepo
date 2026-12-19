@@ -51,3 +51,13 @@ Also in the testing repository (`gw-testing`, trixie, amd64 only):
   whether `generate_key` can create the key with a passphrase
   directly. What the original problem was is not recorded.
 - [ ] Keep the `.buildinfo` and build log of each published build.
+
+## From the code reviews of debrepo (2026-12-19)
+
+- [ ] `tests/notty` makes both signatures fail at once. Add a case
+  where `Release.gpg` is made and only the `InRelease` signature
+  fails, and check that the old release files are kept.
+- [ ] `debrepo upload` makes every missing directory of the
+  destination, so a mistyped `UPLOAD_REPO` creates a new tree on the
+  remote host. Create the pool of a new codename only, and fail when
+  the repository itself is not there.
