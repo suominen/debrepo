@@ -150,7 +150,7 @@ output_release_head()
 
 rebuild_repo()
 {
-    local arch bin codename comp dist os pool
+    local arch bin codename comp dist os pool src
 
     os="${1}"
     codename="${2}"
@@ -161,20 +161,25 @@ rebuild_repo()
 
     if [ -d "${pool}" ]
     then
+	# Publish a source index only when the pool has source packages.
+	# Scan first: a bad source stops the run before any index changes.
+	src="${dist}/${comp}/source"
+	if [ -n "$(find "${pool}" \( -type f -o -type l \) -name '*.dsc' -print)" ]
+	then
+	    mkdir -p "${src}"
+	    scan_sources "${pool}" "${src}/.Sources.new"
+	    update_index "${src}" Sources
+	else
+	    rm -rf "${src}"
+	fi
+
 	for arch in $(list_archs "${os}" "${codename}")
 	do
 	    bin="${dist}/${comp}/binary-${arch}"
 	    mkdir -p "${bin}"
 	    dpkg-scanpackages -m -a "${arch}" "${pool}" \
 		> "${bin}/.Packages.new"
-	    if cmp -s "${bin}/.Packages.new" "${bin}/Packages"
-	    then
-		rm -f "${bin}/.Packages.new"
-	    else
-		rm -f "${bin}/Packages"*
-		mv "${bin}/.Packages.new" "${bin}/Packages"
-		xz --keep "${bin}/Packages"
-	    fi
+	    update_index "${bin}" Packages
 	done
 
 	[ -f "${dist}/Release" ] || echo Empty > "${dist}/Release"
@@ -218,6 +223,57 @@ release()
 	    ( cd "${root}/${os}" && rebuild_repo "${os}" "${codename}" )
 	done
     done
+}
+
+scan_sources()
+{
+    local errors file missing out pool
+
+    pool="${1}"
+    out="${2}"
+
+    # dpkg-scansources reports a .dsc it cannot use, skips it, and exits 0
+    if ! errors="$(dpkg-scansources "${pool}" 2>&1 > "${out}")" ||
+	[ -n "${errors}" ]
+    then
+	rm -f "${out}"
+	die "${errors:-dpkg-scansources failed}"
+    fi
+
+    missing="$(
+	awk '
+	    /^Directory: / { dir = $2 }
+	    /^Files:/ { files = 1; next }
+	    /^[^ ]/ { files = 0 }
+	    files && NF == 3 { print dir "/" $3 }
+	' "${out}" |
+	while read -r file
+	do
+	    [ -f "${file}" ] || echo "${file}"
+	done
+    )"
+    if [ -n "${missing}" ]
+    then
+	rm -f "${out}"
+	die "Missing source files:" ${missing}
+    fi
+}
+
+update_index()
+{
+    local dir name
+
+    dir="${1}"
+    name="${2}"
+
+    if cmp -s "${dir}/.${name}.new" "${dir}/${name}"
+    then
+	rm -f "${dir}/.${name}.new"
+    else
+	rm -f "${dir}/${name}"*
+	mv "${dir}/.${name}.new" "${dir}/${name}"
+	xz --keep "${dir}/${name}"
+    fi
 }
 
 usage()

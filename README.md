@@ -17,15 +17,19 @@ served as `https://repo.gw.fi/testing/debian`.
             InRelease  Release  Release.gpg
             main/binary-amd64/  Packages  Packages.xz
             main/binary-arm64/  Packages  Packages.xz
+            main/source/        Sources  Sources.xz
         pool/<codename>/main/
             <package>_<version>_<arch>.deb
+            <name>_<version>.dsc and the tarballs it names
 
 - The pool is per codename and flat. A package that suits several
   releases is copied into each codename's pool.
 - There is one component, `main`, and two architectures, `amd64` and
   `arm64`.
-- Only binary packages are published; `debrepo` indexes with
-  `dpkg-scanpackages` and writes no `Sources` index.
+- `debrepo` indexes binary packages with `dpkg-scanpackages`. A
+  codename whose pool holds `.dsc` files also gets a `Sources` index,
+  from `dpkg-scansources`, for use with a `deb-src` line; without any
+  it has no `main/source` directory.
 - `debrepo` knows the codenames it handles (`list_codenames`). A new
   Debian release has to be added there before its pool is indexed.
 
@@ -169,13 +173,17 @@ repository, so it is done by hand, with review, on the host that has
 the `debrepo` configuration (`~/.config/debrepo/config-<repo>`) and
 the signing key.
 
-1. Copy the `.deb` files into the pool of the local repository
-   (`LOCAL_REPO` in the configuration):
+1. Copy the `.deb` files and the source package into the pool of the
+   local repository (`LOCAL_REPO` in the configuration):
 
        rsync -Pv -crstuOp --chmod Fgo-w,a+rX \
-           ./*.deb <LOCAL_REPO>/debian/pool/<codename>/main/
+           ./*.deb ./*.dsc ./*.tar.* \
+           <LOCAL_REPO>/debian/pool/<codename>/main/
 
-   Leave out `-dbgsym` packages unless they are wanted.
+   Leave out `-dbgsym` packages unless they are wanted. The source
+   package is the `.dsc` and every file it names. `debrepo release`
+   stops, changing nothing for that codename, when a `.dsc` is
+   unusable or a file it names is not in the pool.
 
 2. Rebuild and sign the indexes:
 

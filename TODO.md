@@ -40,9 +40,6 @@ Also in the testing repository (`gw-testing`, trixie, amd64 only):
 
 ## Improvements from the process review (2026-12-19)
 
-- [ ] Publish source packages: have `debrepo` index `.dsc` files with
-  `dpkg-scansources` into `main/source/Sources` and list it in
-  `Release`. Needed at least for GPL software such as git.
 - [ ] Stop publishing different files under one name and version. The
   `colorless_109_all.deb` and `gw-archive-keyring_2022.1.1_all.deb`
   in the trixie pool differ in size from those in the other pools.
