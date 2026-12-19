@@ -193,17 +193,9 @@ rebuild_repo()
 	    > "${dist}/.Release.old.tmp"
 	if cmp -s "${dist}/.Release.new.tmp" "${dist}/.Release.old.tmp"
 	then
-	    rm -f "${dist}/.Release."*
+	    rm -f "${dist}/.Release."* "${dist}/.InRelease.new"
 	else
-	    rm -f "${dist}/Release"* "${dist}/InRelease"
-	    mv "${dist}/.Release.new" "${dist}/Release"
-	    rm -f "${dist}/.Release."*
-	    gpg --default-key "${KEY_NAME}" -abs \
-		< "${dist}/Release" \
-		> "${dist}/Release.gpg"
-	    gpg --default-key "${KEY_NAME}" -abs --clearsign \
-		< "${dist}/Release" \
-		> "${dist}/InRelease"
+	    sign_release "${dist}"
 	fi
     fi
 }
@@ -257,6 +249,31 @@ scan_sources()
 	rm -f "${out}"
 	die "Missing source files:" ${missing}
     fi
+}
+
+sign_release()
+{
+    local dist
+
+    dist="${1}"
+
+    # Sign before replacing anything, and replace Release last: a
+    # failure or an interruption then leaves the old Release in
+    # place, and the next run signs again
+    rm -f "${dist}/.Release.new.tmp" "${dist}/.Release.old.tmp"
+    if ! gpg --default-key "${KEY_NAME}" -abs \
+	    < "${dist}/.Release.new" \
+	    > "${dist}/.Release.gpg.new" ||
+	! gpg --default-key "${KEY_NAME}" -abs --clearsign \
+	    < "${dist}/.Release.new" \
+	    > "${dist}/.InRelease.new"
+    then
+	rm -f "${dist}/.Release."* "${dist}/.InRelease.new"
+	die "Signing ${dist}/Release failed"
+    fi
+    mv "${dist}/.Release.gpg.new" "${dist}/Release.gpg"
+    mv "${dist}/.InRelease.new" "${dist}/InRelease"
+    mv "${dist}/.Release.new" "${dist}/Release"
 }
 
 update_index()
@@ -361,8 +378,13 @@ fi
 
 export GNUPGHOME
 
-GPG_TTY="$(tty)"
-export GPG_TTY
+# Without a terminal, as under cron, gpg gets no GPG_TTY
+if GPG_TTY="$(tty)"
+then
+    export GPG_TTY
+else
+    unset GPG_TTY
+fi
 
 gpgconf --kill gpg-agent
 trap "gpgconf --kill gpg-agent" 0

@@ -73,12 +73,6 @@ done
 NAME=debrepo-test
 V=1.0
 
-tmp=$(mktemp -d)
-trap 'cleanup' EXIT
-trap 'exit 1' INT TERM HUP
-
-fails=0
-
 cleanup()
 {
     # gpg keeps its sockets outside GNUPGHOME
@@ -86,6 +80,12 @@ cleanup()
     true
     rm -rf "${tmp}"
 }
+
+tmp=$(mktemp -d)
+trap 'cleanup' EXIT
+trap 'exit 1' INT TERM HUP
+
+fails=0
 
 ok()
 {

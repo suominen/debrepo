@@ -1,3 +1,10 @@
+debrepo (1.20-1~gw+debian13) trixie; urgency=medium
+
+  * Run without a terminal, as under cron or ssh without a pty.
+  * Keep the old release files when the new ones cannot be signed.
+
+ -- Kimmo Suominen <kimmo@suominen.com>  Sat, 19 Dec 2026 11:21:44 +0200
+
 debrepo (1.19-1~gw+debian13) trixie; urgency=medium
 
   * Initial package.

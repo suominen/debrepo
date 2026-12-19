@@ -1,0 +1,239 @@
+#!/bin/sh
+#
+# Test that debrepo works without a terminal, and that a release it
+# cannot sign there is reported and replaces nothing.
+#
+# 20261219  Kimmo Suominen
+#
+
+set -eu
+umask 022
+
+PATH=/bin:/usr/bin
+export PATH
+
+PROG="${0##*/}"
+
+die()
+{
+    echo "${PROG}: ${*}" 1>&2
+    exit 1
+}
+
+usage()
+{
+    cat <<EOF
+Usage:	${PROG} [-h] [debrepo]
+
+Test that debrepo works when its standard input is not a terminal,
+as under cron or a remote shell without a pty, and that a release it
+cannot sign there is reported and replaces nothing. A throwaway
+repository, signing key and binary package are made in a temporary
+directory, which is removed at the end. The script to test defaults
+to the debrepo next to the directory of this test; it must be named
+debrepo, as the name selects its configuration.
+
+Options:
+-h	Show this help
+EOF
+}
+
+while getopts h opt
+do
+    case "${opt}" in
+    h)  usage; exit 0;;
+    *)  usage 1>&2; exit 2;;
+    esac
+done
+shift $((${OPTIND} - 1))
+
+if [ ${#} -gt 1 ]
+then
+    usage 1>&2
+    exit 2
+fi
+
+DEBREPO="${1:-$(dirname "${0}")/../debrepo}"
+case "${DEBREPO}" in
+/*) ;;
+*)  DEBREPO="$(pwd)/${DEBREPO}";;
+esac
+if [ ! -x "${DEBREPO}" ]
+then
+    die "${DEBREPO}: Not executable"
+fi
+if [ "${DEBREPO##*/}" != debrepo ]
+then
+    die "${DEBREPO}: Must be named debrepo"
+fi
+
+for cmd in dpkg-deb gpg
+do
+    command -v "${cmd}" > /dev/null ||
+    die "${cmd} is required"
+done
+
+NAME=debrepo-test
+V=1.0
+
+cleanup()
+{
+    # gpg keeps its sockets outside GNUPGHOME
+    GNUPGHOME="${tmp}/gnupg" gpgconf --remove-socketdir > /dev/null 2>&1 ||
+    true
+    rm -rf "${tmp}"
+}
+
+tmp=$(mktemp -d)
+trap 'cleanup' EXIT
+trap 'exit 1' INT TERM HUP
+
+fails=0
+
+ok()
+{
+    echo "ok   - ${*}"
+}
+
+nok()
+{
+    echo "FAIL - ${*}"
+    fails=$((fails + 1))
+}
+
+# check description command [argument ...]
+check()
+{
+    local what
+
+    what="${1}"
+    shift
+
+    if "${@}" > /dev/null 2>&1
+    then
+	ok "${what}"
+    else
+	nok "${what}"
+    fi
+}
+
+# Run debrepo with no terminal on standard input, and a stale GPG_TTY
+notty()
+{
+    HOME="${tmp}/home" GPG_TTY=/dev/pts/999 "${DEBREPO}" -r t "${@}" \
+	< /dev/null > "${tmp}/out" 2> "${tmp}/err"
+}
+
+notty_fails()
+{
+    ! notty "${@}"
+}
+
+verify()
+{
+    GNUPGHOME="${tmp}/gnupg" gpg --batch --verify "${@}"
+}
+
+snapshot()
+{
+    (
+	cd "${tmp}/repo/debian/dists" &&
+	find . -type f ! -name Packages ! -name Packages.xz \
+	    -exec sha256sum {} + |
+	sort -k 2
+    )
+}
+
+mkdir -p "${tmp}/home/.config/debrepo" "${tmp}/build/deb/DEBIAN" \
+    "${tmp}/repo/debian/pool/trixie/main"
+cat > "${tmp}/home/.config/debrepo/config-t" <<EOF
+GNUPGHOME='${tmp}/gnupg'
+KEY_EMAIL='test@example.invalid'
+KEY_NAME='Test Signing Key'
+LOCAL_REPO='${tmp}/repo'
+REMOTES=
+REPO_ORIGIN='Test'
+REPO_SUITE='test'
+
+# Record the GPG_TTY that debrepo passes on to gpg
+gpgconf()
+{
+    env | grep '^GPG_TTY=' > '${tmp}/gpg_tty' || true
+    command gpgconf "\${@}"
+}
+EOF
+cat > "${tmp}/build/deb/DEBIAN/control" <<EOF
+Package: ${NAME}
+Version: ${V}
+Architecture: all
+Maintainer: Test <test@example.invalid>
+Description: package for testing debrepo
+ Not a real package.
+EOF
+dpkg-deb --root-owner-group -b "${tmp}/build/deb" \
+    "${tmp}/repo/debian/pool/trixie/main/${NAME}_${V}_all.deb" \
+    > "${tmp}/out" 2>&1 ||
+{
+    cat "${tmp}/out"
+    die 'building the test package failed'
+}
+dist="${tmp}/repo/debian/dists/trixie"
+
+check 'tty reports no terminal on /dev/null' sh -c '! tty < /dev/null'
+
+check 'help succeeds' notty help
+check 'help prints the usage' grep -q '^Usage:' "${tmp}/out"
+check 'help prints no error' test ! -s "${tmp}/err"
+check 'GPG_TTY was looked at' test -e "${tmp}/gpg_tty"
+check 'a stale GPG_TTY is not passed on' test ! -s "${tmp}/gpg_tty"
+
+check 'generate-key succeeds' notty generate-key
+check 'list-keys succeeds' notty list-keys
+check 'list-keys shows the key' grep -q 'Test Signing Key' "${tmp}/out"
+
+check 'release succeeds' notty release
+check 'Packages is built' test -s "${dist}/main/binary-amd64/Packages"
+check 'InRelease verifies' verify "${dist}/InRelease"
+check 'Release.gpg verifies' verify "${dist}/Release.gpg" "${dist}/Release"
+
+check 'an unknown command still fails' notty_fails nonsense
+check 'the failure is reported' \
+    grep -q 'Unknown command: nonsense' "${tmp}/err"
+
+#
+# A release that cannot be signed is reported and replaces nothing
+#
+
+snapshot > "${tmp}/snap.1"
+cp "${tmp}/repo/debian/pool/trixie/main/${NAME}_${V}_all.deb" \
+    "${tmp}/repo/debian/pool/trixie/main/${NAME}-extra_${V}_all.deb"
+mv "${tmp}/gnupg/private-keys-v1.d" "${tmp}/private-keys"
+
+check 'release fails when it cannot sign' notty_fails release
+check 'the signing failure is reported' \
+    grep -q 'Signing .*Release failed' "${tmp}/err"
+snapshot > "${tmp}/snap.2"
+check 'the old release files are kept' cmp -s "${tmp}/snap.1" "${tmp}/snap.2"
+check 'the old InRelease still verifies' verify "${dist}/InRelease"
+check 'a second attempt fails too' notty_fails release
+snapshot > "${tmp}/snap.2"
+check 'the old release files are still kept' \
+    cmp -s "${tmp}/snap.1" "${tmp}/snap.2"
+
+rm -rf "${tmp}/gnupg/private-keys-v1.d"
+mv "${tmp}/private-keys" "${tmp}/gnupg/private-keys-v1.d"
+check 'release succeeds once signing works' notty release
+check 'the new package is in Packages' \
+    grep -q "^Filename: .*/${NAME}-extra_${V}_all\.deb\$" \
+    "${dist}/main/binary-amd64/Packages"
+check 'the new Release lists the new Packages' \
+    grep -qF " $(sha256sum "${dist}/main/binary-amd64/Packages" |
+	cut -d ' ' -f 1) " "${dist}/Release"
+check 'the new InRelease verifies' verify "${dist}/InRelease"
+check 'the new Release.gpg verifies' \
+    verify "${dist}/Release.gpg" "${dist}/Release"
+check 'no temporary file is left' \
+    sh -c 'test -z "$(find "${1}" -name ".*" -type f)"' sh "${dist}"
+
+echo "failures: ${fails}"
+[ "${fails}" -eq 0 ]

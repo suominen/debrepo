@@ -5,5 +5,6 @@
 
 override_dh_auto_test:
 ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+	tests/notty ./debrepo
 	tests/sources ./debrepo
 endif
