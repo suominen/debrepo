@@ -11,6 +11,9 @@ Build-Depends:
  xz-utils <!nocheck>,
 Standards-Version: 4.7.2
 Rules-Requires-Root: no
+Homepage: https://github.com/suominen/debrepo
+Vcs-Git: https://github.com/suominen/debrepo.git
+Vcs-Browser: https://github.com/suominen/debrepo
 
 Package: debrepo
 Architecture: all

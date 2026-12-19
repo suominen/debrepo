@@ -1,3 +1,9 @@
+debrepo (1.22-2~gw+debian13) trixie; urgency=medium
+
+  * debian/control: add Homepage, Vcs-Git and Vcs-Browser.
+
+ -- Kimmo Suominen <kimmo@suominen.com>  Sat, 19 Dec 2026 12:52:38 +0200
+
 debrepo (1.22-1~gw+debian13) trixie; urgency=medium
 
   * Add a manual page.
