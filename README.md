@@ -1,0 +1,163 @@
+# Building and publishing packages for repo.gw.fi
+
+How Debian packages get from source to the apt repositories at
+repo.gw.fi. The same steps apply to every package, so that the whole
+repository can be refreshed for a new Debian release.
+
+## Repository layout
+
+Each apt repository is a directory tree on the publishing host, signed
+and synced to the web servers with `debrepo`
+(`~/bin/share/debrepo`). The stable repository, `gw-stable`, is
+served as `https://repo.gw.fi/stable/debian`; a testing repository is
+served as `https://repo.gw.fi/testing/debian`.
+
+    gw-stable/debian/
+        dists/<codename>/
+            InRelease  Release  Release.gpg
+            main/binary-amd64/  Packages  Packages.xz
+            main/binary-arm64/  Packages  Packages.xz
+        pool/<codename>/main/
+            <package>_<version>_<arch>.deb
+
+- The pool is per codename and flat. A package that suits several
+  releases is copied into each codename's pool.
+- There is one component, `main`, and two architectures, `amd64` and
+  `arm64`.
+- Only binary packages are published; `debrepo` indexes with
+  `dpkg-scanpackages` and writes no `Sources` index.
+- `debrepo` knows the codenames it handles (`list_codenames`). A new
+  Debian release has to be added there before its pool is indexed.
+
+## Sources
+
+Every package has a git repository. For software that Debian also
+packages, the repository is a clone of Debian's packaging with two
+remotes and one branch per target release:
+
+- `upstream` is Debian's packaging repository, `origin` is ours.
+- `gw-<codename>` (for example `gw-trixie`) carries our changes on
+  top of Debian's packaging branch. The packaging change is a single
+  commit, so its patch can be fetched from the forge on its own.
+
+The checkout layout is the usual one: a container directory with one
+worktree per branch.
+
+## Version numbers
+
+A package in our repository must never shadow Debian's own build of
+the same software, and an upgrade to the next Debian release must move
+to that release's package. Our builds carry `~gw+debian<N>`, where
+`<N>` is the Debian release number, so that a rebuild for a newer
+release sorts above the one for the older release.
+
+- Software Debian does not package: `<upstream>-<rev>~gw+debian<N>`,
+  for example `2.2-1~gw+debian13`.
+- A newer upstream of software Debian packages:
+  `<upstream>-0+~gw+debian<N>`, for example
+  `1:2.56.1-0+~gw+debian13`. This sorts below every Debian build of
+  that upstream (`-1`, `-1~bpo13+1`, `-0+deb13u1`) and above the bare
+  upstream version.
+- Do not use `-0~gw`. It sorts below the bare upstream version, and
+  packages whose binaries depend on each other with
+  `(>> ${source:Upstream-Version})`, as git's do, are then
+  uninstallable.
+- Keep the epoch Debian uses.
+
+Check the ordering before building, against every Debian version the
+package could meet:
+
+    dpkg --compare-versions '1:2.56.1-0+~gw+debian13' lt '1:2.56.1-1' && echo ok
+    dpkg --compare-versions '1:2.56.1-0+~gw+debian13' gt '1:2.56.1' && echo ok
+
+`rmadison <package>` lists the versions Debian currently carries.
+
+## Build host setup
+
+Builds run in a throw-away chroot created by `sbuild` in unshare
+mode, which needs no root once installed and no chroot maintenance:
+
+    sudo apt install sbuild mmdebstrap uidmap devscripts
+
+## Building
+
+1. Update the source. For a new upstream release of Debian-packaged
+   software, merge the upstream tag into the `gw-<codename>` branch
+   and follow the packaging's own conventions for a new release (see
+   its `debian/README.source`).
+
+2. Add the changelog entry with the version worked out above and the
+   target codename as the distribution:
+
+       dch -b -v '<version>' -D <codename> --force-distribution '<what changed>'
+
+3. When rebuilding Debian's packaging, set `Maintainer` in
+   `debian/control` to ourselves and keep the Debian maintainer as
+   `XSBC-Original-Maintainer`, so that problems with our build are not
+   reported to Debian. Point `Vcs-Git` (with `-b gw-<codename>`) and
+   `Vcs-Browser` at our repository.
+
+4. Commit. Amend that commit for later corrections, so the branch
+   keeps a single packaging commit.
+
+5. Fetch the upstream tarball into the container directory, named as
+   `dpkg-source` expects, and check it against the upstream's published
+   checksum:
+
+       uscan --download-version <upstream> --no-symlink
+       mv <name>-<upstream>.tar.xz ../<name>_<upstream>.orig.tar.xz
+
+   Native packages have no upstream tarball and skip this step.
+
+6. Build the source package from the worktree:
+
+       dpkg-source -i -I -b .
+
+7. Build the binary packages in a clean chroot of the target release.
+   `-A` includes the architecture-independent packages; the package's
+   test suite runs as part of the build.
+
+       cd ..
+       sbuild --chroot-mode=unshare -d <codename> -A --run-lintian \
+           <name>_<version>.dsc
+
+   The `.deb`, `.buildinfo` and `.changes` files land in the current
+   directory. The `<version>` in file names has no epoch.
+
+## Checking the result
+
+- The sbuild summary says `Status: successful`, and the test suite
+  reports no failures.
+- Lintian reports no errors. Debian's lintian warns `unknown-field
+  Original-Maintainer` for each binary package of a rebuild; that is
+  expected.
+- A simulated install on a host running the target release resolves:
+
+      apt-get -s install ./<package>_<version>_<arch>.deb ...
+
+  Give it every binary package that must be installed together. This
+  catches version numbers that break dependencies between the
+  packages.
+
+## Publishing
+
+Publishing makes the packages available to every host that uses the
+repository, so it is done by hand, with review, on the host that has
+the `debrepo` configuration (`~/.config/debrepo/config-<repo>`) and
+the signing key.
+
+1. Copy the `.deb` files into the pool of the local repository
+   (`LOCAL_REPO` in the configuration):
+
+       rsync -Pv -crstuOp --chmod Fgo-w,a+rX \
+           ./*.deb <LOCAL_REPO>/debian/pool/<codename>/main/
+
+   Leave out `-dbgsym` packages unless they are wanted.
+
+2. Rebuild and sign the indexes:
+
+       debrepo -r <repo> release
+
+3. Sync to the web servers:
+
+       debrepo -r <repo> dist
