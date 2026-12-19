@@ -1,0 +1,388 @@
+#!/bin/sh
+#
+# Test that "debrepo release" publishes a source index.
+#
+# 20261219  Kimmo Suominen
+#
+
+set -eu
+umask 022
+
+PATH=/bin:/usr/bin
+export PATH
+
+PROG="${0##*/}"
+
+die()
+{
+    echo "${PROG}: ${*}" 1>&2
+    exit 1
+}
+
+usage()
+{
+    cat <<EOF
+Usage:	${PROG} [-h] [debrepo]
+
+Test that "debrepo release" publishes a source index. A throwaway
+repository, signing key, source package and binary package are made
+in a temporary directory, which is removed at the end. The script to
+test defaults to the debrepo next to the directory of this test; it
+must be named debrepo, as the name selects its configuration.
+
+Options:
+-h	Show this help
+EOF
+}
+
+while getopts h opt
+do
+    case "${opt}" in
+    h)  usage; exit 0;;
+    *)  usage 1>&2; exit 2;;
+    esac
+done
+shift $((${OPTIND} - 1))
+
+if [ ${#} -gt 1 ]
+then
+    usage 1>&2
+    exit 2
+fi
+
+DEBREPO="${1:-$(dirname "${0}")/../debrepo}"
+case "${DEBREPO}" in
+/*) ;;
+*)  DEBREPO="$(pwd)/${DEBREPO}";;
+esac
+if [ ! -x "${DEBREPO}" ]
+then
+    die "${DEBREPO}: Not executable"
+fi
+if [ "${DEBREPO##*/}" != debrepo ]
+then
+    die "${DEBREPO}: Must be named debrepo"
+fi
+
+for cmd in apt-get dpkg-deb dpkg-source gpg script xz
+do
+    command -v "${cmd}" > /dev/null ||
+    die "${cmd} is required"
+done
+
+NAME=debrepo-test
+V=1.0
+
+tmp=$(mktemp -d)
+trap 'cleanup' EXIT
+trap 'exit 1' INT TERM HUP
+
+fails=0
+
+cleanup()
+{
+    # gpg keeps its sockets outside GNUPGHOME
+    GNUPGHOME="${tmp}/gnupg" gpgconf --remove-socketdir > /dev/null 2>&1 ||
+    true
+    rm -rf "${tmp}"
+}
+
+ok()
+{
+    echo "ok   - ${*}"
+}
+
+nok()
+{
+    echo "FAIL - ${*}"
+    fails=$((fails + 1))
+}
+
+# check description command [argument ...]
+check()
+{
+    local what
+
+    what="${1}"
+    shift
+
+    if "${@}" > /dev/null 2>&1
+    then
+	ok "${what}"
+    else
+	nok "${what}"
+    fi
+}
+
+# debrepo reads the terminal name for gpg, so give it a pty
+debrepo()
+{
+    HOME="${tmp}/home" script -qec "'${DEBREPO}' -r t ${1}" /dev/null \
+	< /dev/null > "${tmp}/out" 2>&1
+}
+
+run()
+{
+    if ! debrepo "${1}"
+    then
+	cat "${tmp}/out"
+	die "debrepo ${1} failed"
+    fi
+}
+
+runfail()
+{
+    if debrepo "${1}"
+    then
+	return 1
+    fi
+    tr -d '\r' < "${tmp}/out" > "${tmp}/out.txt"
+}
+
+verify()
+{
+    GNUPGHOME="${tmp}/gnupg" gpg --batch --verify "${@}"
+}
+
+snapshot()
+{
+    (
+	cd "${tmp}/repo/debian/dists" &&
+	find . -type f -exec sha256sum {} + |
+	sort -k 2
+    )
+}
+
+release_lists()
+{
+    local dist file
+
+    dist="${1}"
+    file="${2}"
+
+    grep -qxF " $(sha256sum "${dist}/${file}" | cut -d ' ' -f 1) $(
+	stat -c %s "${dist}/${file}") ${file}" "${dist}/Release"
+}
+
+aptget()
+{
+    APT_CONFIG=/dev/null apt-get \
+	-o Dir::Etc::parts=/dev/null \
+	-o Dir::Etc::sourcelist="${tmp}/apt/sources.list" \
+	-o Dir::Etc::sourceparts=/dev/null \
+	-o Dir::Etc::preferences=/dev/null \
+	-o Dir::Etc::preferencesparts=/dev/null \
+	-o Dir::State::lists="${tmp}/apt/lists" \
+	-o Dir::Cache="${tmp}/apt/cache" \
+	-o Debug::NoLocking=1 \
+	"${@}"
+}
+
+fetch_source()
+{
+    (
+	cd "${tmp}/dl" &&
+	aptget source --download-only "${NAME}=${V}"
+    )
+}
+
+#
+# A source package and a binary package to publish
+#
+
+mkdir -p "${tmp}/build/${NAME}-${V}/debian/source" \
+    "${tmp}/build/deb/DEBIAN"
+cat > "${tmp}/build/${NAME}-${V}/debian/control" <<EOF
+Source: ${NAME}
+Section: misc
+Priority: optional
+Maintainer: Test <test@example.invalid>
+Standards-Version: 4.7.2
+
+Package: ${NAME}
+Architecture: all
+Description: package for testing debrepo
+ Not a real package.
+EOF
+cat > "${tmp}/build/${NAME}-${V}/debian/changelog" <<EOF
+${NAME} (${V}) unstable; urgency=low
+
+  * Test package.
+
+ -- Test <test@example.invalid>  Sat, 19 Dec 2026 00:00:00 +0000
+EOF
+echo '3.0 (native)' > "${tmp}/build/${NAME}-${V}/debian/source/format"
+cat > "${tmp}/build/deb/DEBIAN/control" <<EOF
+Package: ${NAME}
+Version: ${V}
+Architecture: all
+Maintainer: Test <test@example.invalid>
+Description: package for testing debrepo
+ Not a real package.
+EOF
+(
+    cd "${tmp}/build" &&
+    dpkg-source -b "${NAME}-${V}" &&
+    dpkg-deb --root-owner-group -b deb "${NAME}_${V}_all.deb"
+) > "${tmp}/out" 2>&1 ||
+{
+    cat "${tmp}/out"
+    die 'building the test packages failed'
+}
+DSC="${NAME}_${V}.dsc"
+TAR="${NAME}_${V}.tar.xz"
+DEB="${NAME}_${V}_all.deb"
+
+#
+# A repository: trixie with binary and source, bookworm binary only
+#
+
+mkdir -p "${tmp}/home/.config/debrepo" \
+    "${tmp}/repo/debian/pool/trixie/main" \
+    "${tmp}/repo/debian/pool/bookworm/main"
+cat > "${tmp}/home/.config/debrepo/config-t" <<EOF
+GNUPGHOME='${tmp}/gnupg'
+KEY_EMAIL='test@example.invalid'
+KEY_NAME='Test Signing Key'
+LOCAL_REPO='${tmp}/repo'
+REMOTES=
+REPO_ORIGIN='Test'
+REPO_SUITE='test'
+EOF
+run generate-key
+
+pool="${tmp}/repo/debian/pool/trixie/main"
+dist="${tmp}/repo/debian/dists/trixie"
+src="${dist}/main/source"
+other="${tmp}/repo/debian/dists/bookworm"
+
+cp "${tmp}/build/${DEB}" "${tmp}/build/${DSC}" "${tmp}/build/${TAR}" \
+    "${pool}/"
+cp "${tmp}/build/${DEB}" "${tmp}/repo/debian/pool/bookworm/main/"
+
+run release
+
+check 'Sources exists' test -s "${src}/Sources"
+check 'Sources.xz exists' test -s "${src}/Sources.xz"
+check 'Sources.xz matches Sources' \
+    sh -c 'xz -dc "${1}.xz" | cmp -s - "${1}"' sh "${src}/Sources"
+check 'Sources names the package' \
+    grep -qx "Package: ${NAME}" "${src}/Sources"
+check 'Sources has the version' \
+    grep -qx "Version: ${V}" "${src}/Sources"
+check 'Sources has the pool directory' \
+    grep -qx 'Directory: pool/trixie/main' "${src}/Sources"
+check 'no temporary index is left' \
+    sh -c 'test -d "${1}" && test -z "$(ls -A "${1}" | grep "^\.")"' \
+    sh "${src}"
+check 'Release lists Sources' release_lists "${dist}" main/source/Sources
+check 'Release lists Sources.xz' \
+    release_lists "${dist}" main/source/Sources.xz
+check 'Packages is still built' test -s "${dist}/main/binary-amd64/Packages"
+check 'InRelease verifies' verify "${dist}/InRelease"
+check 'Release.gpg verifies' verify "${dist}/Release.gpg" "${dist}/Release"
+
+check 'bookworm Packages is built' \
+    test -s "${other}/main/binary-amd64/Packages"
+check 'bookworm Release is built' \
+    grep -qx 'Codename: bookworm' "${other}/Release"
+check 'no source index without a .dsc' test ! -e "${other}/main/source"
+check 'bookworm Release has no Sources' \
+    sh -c 'test -s "${1}" && ! grep -q Sources "${1}"' sh "${other}/Release"
+
+#
+# apt can fetch the source through the index
+#
+
+GNUPGHOME="${tmp}/gnupg" gpg --batch --export > "${tmp}/key.gpg"
+mkdir -p "${tmp}/apt/lists/partial" "${tmp}/apt/cache/archives/partial" \
+    "${tmp}/dl"
+cat > "${tmp}/apt/sources.list" <<EOF
+deb [signed-by=${tmp}/key.gpg] file:${tmp}/repo/debian trixie main
+deb-src [signed-by=${tmp}/key.gpg] file:${tmp}/repo/debian trixie main
+EOF
+# apt may read the repository as another user
+chmod a+rx "${tmp}"
+chmod -R a+rX "${tmp}/repo" "${tmp}/apt" "${tmp}/dl" "${tmp}/key.gpg"
+
+check 'apt-get update accepts the repository' aptget update
+check 'apt-get source fetches the source package' fetch_source
+check 'the fetched .dsc is the published one' \
+    cmp -s "${tmp}/dl/${DSC}" "${pool}/${DSC}"
+
+#
+# A release with nothing changed keeps the signed files
+#
+
+cp -p "${dist}/InRelease" "${tmp}/InRelease.1"
+run release
+check 'an unchanged release keeps InRelease' \
+    cmp -s "${dist}/InRelease" "${tmp}/InRelease.1"
+
+#
+# A changed pool refreshes the index
+#
+
+sed -e "s/^Version: ${V}\$/Version: ${V}+t1/" "${pool}/${DSC}" \
+    > "${pool}/${NAME}_${V}+t1.dsc"
+run release
+check 'a new .dsc appears in Sources' \
+    grep -qx "Version: ${V}+t1" "${src}/Sources"
+check 'the old .dsc is still in Sources' \
+    grep -qx "Version: ${V}" "${src}/Sources"
+check 'the refreshed Sources.xz matches Sources' \
+    sh -c 'xz -dc "${1}.xz" | cmp -s - "${1}"' sh "${src}/Sources"
+check 'Release lists the refreshed Sources' \
+    release_lists "${dist}" main/source/Sources
+check 'InRelease changed' \
+    sh -c '! cmp -s "${1}" "${2}"' sh "${dist}/InRelease" "${tmp}/InRelease.1"
+check 'the refreshed InRelease verifies' verify "${dist}/InRelease"
+
+#
+# A source that cannot be published stops the release, changing nothing.
+# A new binary package is waiting, so a release that got as far as the
+# binary index would show in the snapshot.
+#
+
+snapshot > "${tmp}/snap.1"
+cp "${pool}/${DEB}" "${pool}/${NAME}-extra_${V}_all.deb"
+
+echo junk > "${pool}/bad_1.dsc"
+check 'release fails on a broken .dsc' runfail release
+check 'the failure names the broken .dsc' grep -q 'bad_1\.dsc' "${tmp}/out.txt"
+snapshot > "${tmp}/snap.2"
+check 'a broken .dsc leaves dists untouched' \
+    cmp -s "${tmp}/snap.1" "${tmp}/snap.2"
+rm -f "${pool}/bad_1.dsc"
+
+mv "${pool}/${TAR}" "${tmp}/"
+check 'release fails on a missing tarball' runfail release
+check 'the failure names the missing tarball' \
+    grep -q "Missing source files:.*pool/trixie/main/${TAR}" "${tmp}/out.txt"
+snapshot > "${tmp}/snap.2"
+check 'a missing tarball leaves dists untouched' \
+    cmp -s "${tmp}/snap.1" "${tmp}/snap.2"
+mv "${tmp}/${TAR}" "${pool}/"
+rm -f "${pool}/${NAME}-extra_${V}_all.deb"
+
+run release
+snapshot > "${tmp}/snap.2"
+check 'release works again once repaired' \
+    cmp -s "${tmp}/snap.1" "${tmp}/snap.2"
+
+#
+# Removing the sources removes the index
+#
+
+rm -f "${pool}"/*.dsc
+run release
+check 'the source index goes with the last .dsc' test ! -e "${src}"
+check 'Release drops Sources' \
+    sh -c 'test -s "${1}" && ! grep -q Sources "${1}"' sh "${dist}/Release"
+check 'Packages is kept' test -s "${dist}/main/binary-amd64/Packages"
+check 'InRelease verifies after the removal' verify "${dist}/InRelease"
+check 'Release.gpg verifies after the removal' \
+    verify "${dist}/Release.gpg" "${dist}/Release"
+
+echo "failures: ${fails}"
+[ "${fails}" -eq 0 ]
